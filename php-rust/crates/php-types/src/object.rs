@@ -519,6 +519,7 @@ pub fn is_opaque_handle_class(name: &[u8]) -> bool {
         || name.eq_ignore_ascii_case(b"numberformatter")
         || name.eq_ignore_ascii_case(b"collator")
         || name.eq_ignore_ascii_case(b"intldateformatter")
+        || name.eq_ignore_ascii_case(b"spoofchecker")
 }
 
 /// Classes `serialize()` refuses: the opaque handle classes plus ext/intl's
@@ -530,7 +531,9 @@ pub fn is_unserializable_handle_class(name: &[u8]) -> bool {
 /// The opaque handle classes whose native object CAN be duplicated (their
 /// prelude `__clone` copies it): `clone` must not refuse them.
 pub fn is_cloneable_handle_class(name: &[u8]) -> bool {
-    name.eq_ignore_ascii_case(b"numberformatter") || name.eq_ignore_ascii_case(b"intldateformatter")
+    name.eq_ignore_ascii_case(b"numberformatter")
+        || name.eq_ignore_ascii_case(b"intldateformatter")
+        || name.eq_ignore_ascii_case(b"spoofchecker")
 }
 
 pub fn unmangle_prop_key<'a>(key: &'a [u8], info: &ObjectInfo) -> (&'a [u8], PropVis) {

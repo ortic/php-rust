@@ -9,7 +9,7 @@
 // function's name so the procedural twins report under their own name.
 // Not modelled yet: MessageFormatter, IntlCalendar/IntlTimeZone
 // (and the IntlDateFormatter methods that return them), BreakIterator,
-// Spoofchecker, ResourceBundle.
+// ResourceBundle.
 
 class IntlException extends Exception {}
 
@@ -1226,4 +1226,68 @@ function grapheme_extract(string $haystack, int $size, int $type = GRAPHEME_EXTR
     }
     $next = $r[1];
     return $r[0];
+}
+
+// Spoofchecker over uspoof_* (ICU >= 58: plain uspoof_open, ICU's default
+// checks). Like ext/intl, an ICU failure in a check warns "(code) NAME" and
+// answers true.
+class Spoofchecker {
+    const SINGLE_SCRIPT_CONFUSABLE = 1; const MIXED_SCRIPT_CONFUSABLE = 2; const WHOLE_SCRIPT_CONFUSABLE = 4;
+    const ANY_CASE = 8; const SINGLE_SCRIPT = 16; const INVISIBLE = 32; const CHAR_LIMIT = 64;
+    const ASCII = 268435456; const HIGHLY_RESTRICTIVE = 805306368; const MODERATELY_RESTRICTIVE = 1073741824;
+    const MINIMALLY_RESTRICTIVE = 1342177280; const UNRESTRICTIVE = 1610612736;
+    const SINGLE_SCRIPT_RESTRICTIVE = 536870912; const MIXED_NUMBERS = 128; const HIDDEN_OVERLAY = 256;
+    const IGNORE_SPACE = 1; const CASE_INSENSITIVE = 2; const ADD_CASE_MAPPINGS = 4; const SIMPLE_CASE_INSENSITIVE = 6;
+
+    private $__h = 0;
+
+    public function __construct() {
+        $this->__h = __spoof(0, 0, 0, 0);
+        if ($this->__h === 0) { throw new IntlException('Spoofchecker::__construct(): spoofchecker: unable to open ICU Spoof Checker'); }
+    }
+    public function __destruct() { if ($this->__h !== 0) { __intl_free($this->__h); } }
+    public function __clone() {
+        $this->__h = __intl_clone($this->__h);
+        if ($this->__h === 0) { throw new Error('Cannot clone object of class Spoofchecker'); }
+    }
+    public function __warn($fn) {
+        $st = __intl_status();
+        __warning_from_caller('Spoofchecker::' . $fn . '(): (' . $st . ') ' . intl_error_name($st));
+    }
+    public function isSuspicious(string $string, &$errorCode = null): bool {
+        $r = __spoof(1, $this->__h, $string, 0);
+        if ($r === false) { $this->__warn('isSuspicious'); return true; }
+        if (func_num_args() > 1) { $errorCode = $r; }
+        return $r !== 0;
+    }
+    public function areConfusable(string $string1, string $string2, &$errorCode = null): bool {
+        $r = __spoof(2, $this->__h, $string1, $string2);
+        if ($r === false) { $this->__warn('areConfusable'); return true; }
+        if (func_num_args() > 2) { $errorCode = $r; }
+        return $r !== 0;
+    }
+    public function setAllowedLocales(string $locales): void {
+        if (__spoof(4, $this->__h, $locales, 0) === false) { $this->__warn('setAllowedLocales'); }
+    }
+    public function setChecks(int $checks): void {
+        if (__spoof(3, $this->__h, $checks, 0) === false) { $this->__warn('setChecks'); }
+    }
+    public function setRestrictionLevel(int $level): void {
+        if (!in_array($level, [self::ASCII, self::SINGLE_SCRIPT_RESTRICTIVE, self::HIGHLY_RESTRICTIVE,
+                               self::MODERATELY_RESTRICTIVE, self::MINIMALLY_RESTRICTIVE, self::UNRESTRICTIVE], true)) {
+            throw new ValueError('Spoofchecker::setRestrictionLevel(): Argument #1 ($level) must be one of Spoofchecker::ASCII, Spoofchecker::SINGLE_SCRIPT_RESTRICTIVE, Spoofchecker::HIGHLY_RESTRICTIVE, Spoofchecker::MODERATELY_RESTRICTIVE, Spoofchecker::MINIMALLY_RESTRICTIVE, or Spoofchecker::UNRESTRICTIVE');
+        }
+        __spoof(5, $this->__h, $level, 0);
+    }
+    public function setAllowedChars(string $pattern, int $patternOptions = 0): void {
+        if (!in_array($patternOptions, [0, self::IGNORE_SPACE, self::CASE_INSENSITIVE, self::ADD_CASE_MAPPINGS,
+                                        self::SIMPLE_CASE_INSENSITIVE, self::IGNORE_SPACE | self::CASE_INSENSITIVE,
+                                        self::IGNORE_SPACE | self::ADD_CASE_MAPPINGS,
+                                        self::IGNORE_SPACE | self::SIMPLE_CASE_INSENSITIVE], true)) {
+            throw new ValueError('Spoofchecker::setAllowedChars(): Argument #2 ($patternOptions) must be a valid pattern option, 0 or (SpoofChecker::IGNORE_SPACE|(<none> or SpoofChecker::USET_CASE_INSENSITIVE or SpoofChecker::USET_ADD_CASE_MAPPINGS or SpoofChecker::USET_SIMPLE_CASE_INSENSITIVE))');
+        }
+        if (__spoof(6, $this->__h, $pattern, $patternOptions) === false) {
+            throw new ValueError('Spoofchecker::setAllowedChars(): Argument #1 ($pattern) must be a valid regular expression character set pattern');
+        }
+    }
 }

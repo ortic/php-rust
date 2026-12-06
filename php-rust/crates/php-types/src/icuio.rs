@@ -173,6 +173,17 @@ icu_extern! {
     fn u_getPropertyValueEnum(prop: i32, alias: *const c_char) -> i32;
     fn u_getPropertyValueName(prop: i32, value: i32, choice: i32) -> *const c_char;
     fn u_enumCharTypes(cb: extern "C" fn(*const c_void, i32, i32, i32) -> i8, ctx: *const c_void);
+    fn uspoof_open(st: *mut UErrorCode) -> *mut c_void;
+    fn uspoof_clone(sc: *const c_void, st: *mut UErrorCode) -> *mut c_void;
+    fn uspoof_close(sc: *mut c_void);
+    fn uspoof_setChecks(sc: *mut c_void, checks: i32, st: *mut UErrorCode);
+    fn uspoof_setAllowedLocales(sc: *mut c_void, locales: *const c_char, st: *mut UErrorCode);
+    fn uspoof_setRestrictionLevel(sc: *mut c_void, level: i32);
+    fn uspoof_setAllowedChars(sc: *mut c_void, set: *const c_void, st: *mut UErrorCode);
+    fn uspoof_check2UTF8(sc: *const c_void, id: *const c_char, len: i32, res: *mut c_void, st: *mut UErrorCode) -> i32;
+    fn uspoof_areConfusableUTF8(sc: *const c_void, a: *const c_char, al: i32, b: *const c_char, bl: i32, st: *mut UErrorCode) -> i32;
+    fn uset_openPatternOptions(pat: *const u16, len: i32, options: u32, st: *mut UErrorCode) -> *mut c_void;
+    fn uset_close(set: *mut c_void);
     fn ucol_open(loc: *const c_char, st: *mut UErrorCode) -> *mut c_void;
     fn ucol_close(c: *mut c_void);
     fn ucol_strcoll(c: *const c_void, s: *const u16, sl: i32, t: *const u16, tl: i32) -> i32;
@@ -982,4 +993,91 @@ pub fn char_type_ranges() -> Vec<(i32, i32, i32)> {
     // SAFETY: the callback only runs during this call; ctx outlives it.
     unsafe { sys::u_enumCharTypes(collect_types, &mut v as *mut _ as *const c_void) };
     v
+}
+
+// ------------------------------ Spoofchecker ------------------------------
+
+/// An owned `USpoofChecker*`.
+pub struct Spoof(*mut c_void);
+
+fn st_result(st: UErrorCode) -> Result<(), UErrorCode> {
+    if st > 0 { Err(st) } else { Ok(()) }
+}
+
+impl Spoof {
+    pub fn open() -> Result<Spoof, UErrorCode> {
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: plain constructor.
+        let p = unsafe { sys::uspoof_open(&mut st) };
+        if st > 0 || p.is_null() {
+            return Err(st.max(U_ILLEGAL_ARGUMENT_ERROR));
+        }
+        Ok(Spoof(p))
+    }
+    pub fn try_clone(&self) -> Result<Spoof, UErrorCode> {
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: live checker.
+        let p = unsafe { sys::uspoof_clone(self.0, &mut st) };
+        if st > 0 || p.is_null() {
+            return Err(st.max(U_ILLEGAL_ARGUMENT_ERROR));
+        }
+        Ok(Spoof(p))
+    }
+    /// `uspoof_check2UTF8` on the raw bytes → the failed-check bits.
+    pub fn check(&self, text: &[u8]) -> Result<i32, UErrorCode> {
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: live checker; the byte slice is read with its length.
+        let r = unsafe {
+            sys::uspoof_check2UTF8(self.0, text.as_ptr() as *const c_char, text.len() as i32, std::ptr::null_mut(), &mut st)
+        };
+        st_result(st).map(|_| r)
+    }
+    pub fn confusable(&self, a: &[u8], b: &[u8]) -> Result<i32, UErrorCode> {
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: live checker; slices read with their lengths.
+        let r = unsafe {
+            sys::uspoof_areConfusableUTF8(
+                self.0, a.as_ptr() as *const c_char, a.len() as i32, b.as_ptr() as *const c_char, b.len() as i32, &mut st,
+            )
+        };
+        st_result(st).map(|_| r)
+    }
+    pub fn set_checks(&mut self, checks: i32) -> Result<(), UErrorCode> {
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: live checker.
+        unsafe { sys::uspoof_setChecks(self.0, checks, &mut st) };
+        st_result(st)
+    }
+    pub fn set_locales(&mut self, locales: &[u8]) -> Result<(), UErrorCode> {
+        let l = cstr(locales);
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: live checker, C string.
+        unsafe { sys::uspoof_setAllowedLocales(self.0, l.as_ptr(), &mut st) };
+        st_result(st)
+    }
+    pub fn set_level(&mut self, level: i32) {
+        // SAFETY: live checker.
+        unsafe { sys::uspoof_setRestrictionLevel(self.0, level) }
+    }
+    /// `uset_openPatternOptions` + `uspoof_setAllowedChars`; `Err` = bad pattern.
+    pub fn set_chars(&mut self, pattern: &[u16], options: u32) -> Result<(), UErrorCode> {
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: set opened and closed here; the checker copies it.
+        unsafe {
+            let set = sys::uset_openPatternOptions(pattern.as_ptr(), pattern.len() as i32, options, &mut st);
+            if st > 0 || set.is_null() {
+                return Err(st.max(U_ILLEGAL_ARGUMENT_ERROR));
+            }
+            sys::uspoof_setAllowedChars(self.0, set, &mut st);
+            sys::uset_close(set);
+        }
+        st_result(st)
+    }
+}
+
+impl Drop for Spoof {
+    fn drop(&mut self) {
+        // SAFETY: owned pointer from uspoof_open/clone, closed exactly once.
+        unsafe { sys::uspoof_close(self.0) }
+    }
 }

@@ -441,3 +441,63 @@ string(1) "a"
 string(1) "z"
 "##);
 }
+
+#[test]
+fn spoofchecker() {
+    let out = run(r##"
+$s = new Spoofchecker();
+var_dump($s, $s->isSuspicious('paypal'), $s->isSuspicious("pаypal"), $s->isSuspicious("pаypal", $e), $e, $s->areConfusable('google', 'goog1e'), $s->areConfusable('paypal', "pаypal", $e2), $e2, $s->areConfusable('abc', 'xyz'));
+$s->setChecks(Spoofchecker::MIXED_SCRIPT_CONFUSABLE); var_dump($s->isSuspicious("pаypal", $e), $e);
+$s->setAllowedLocales('en_US'); var_dump($s->isSuspicious("Привет", $e), $e);
+$s->setRestrictionLevel(Spoofchecker::HIGHLY_RESTRICTIVE); $s->setChecks(16); var_dump($s->isSuspicious("abcПривет", $e), $e);
+try { $s->setRestrictionLevel(5); } catch (Throwable $x) { echo get_class($x), ': ', $x->getMessage(), "\n"; }
+var_dump($s->isSuspicious("\xff", $e), $e, $s->areConfusable("\xff", "a"));
+$t = new Spoofchecker(); var_dump($t->isSuspicious("user@exаmple.com"), $t->isSuspicious("hello@example.com"));
+$t->setAllowedChars('[a-z]'); var_dump($t->isSuspicious("abc"), $t->isSuspicious("abcé"));
+try { $t->setAllowedChars('[a-z', 0); } catch (Throwable $x) { echo get_class($x), ': ', $x->getMessage(), "\n"; }
+try { clone $t; echo "cloned\n"; } catch (Throwable $x) { echo get_class($x), ': ', $x->getMessage(), "\n"; }
+print_r($t); var_dump((array)$t);
+try { (new Spoofchecker)->setAllowedChars('[a-z]', 99); } catch (Throwable $x) { echo get_class($x), ': ', $x->getMessage(), "\n"; }
+$u = new Spoofchecker(); $u->setAllowedChars('[A-Z]', Spoofchecker::IGNORE_SPACE | Spoofchecker::CASE_INSENSITIVE); var_dump($u->isSuspicious('abc'));
+$u->setChecks(0); var_dump($u->isSuspicious('abc', $e), $e); $u->setAllowedLocales('xx-bogus,,'); var_dump($u->isSuspicious('Ж'));
+"##);
+    assert_eq!(out, r##"object(Spoofchecker)#1 (0) {
+}
+bool(false)
+bool(true)
+bool(true)
+int(16)
+bool(true)
+bool(true)
+int(2)
+bool(false)
+bool(false)
+int(0)
+bool(true)
+int(64)
+bool(true)
+int(16)
+ValueError: Spoofchecker::setRestrictionLevel(): Argument #1 ($level) must be one of Spoofchecker::ASCII, Spoofchecker::SINGLE_SCRIPT_RESTRICTIVE, Spoofchecker::HIGHLY_RESTRICTIVE, Spoofchecker::MODERATELY_RESTRICTIVE, Spoofchecker::MINIMALLY_RESTRICTIVE, or Spoofchecker::UNRESTRICTIVE
+
+Warning: Spoofchecker::areConfusable(): (27) U_INVALID_STATE_ERROR in intl.php on line 8
+bool(false)
+int(0)
+bool(true)
+bool(true)
+bool(false)
+bool(false)
+bool(true)
+ValueError: Spoofchecker::setAllowedChars(): Argument #1 ($pattern) must be a valid regular expression character set pattern
+cloned
+Spoofchecker Object
+(
+)
+array(0) {
+}
+ValueError: Spoofchecker::setAllowedChars(): Argument #2 ($patternOptions) must be a valid pattern option, 0 or (SpoofChecker::IGNORE_SPACE|(<none> or SpoofChecker::USET_CASE_INSENSITIVE or SpoofChecker::USET_ADD_CASE_MAPPINGS or SpoofChecker::USET_SIMPLE_CASE_INSENSITIVE))
+bool(false)
+bool(false)
+int(0)
+bool(true)
+"##);
+}

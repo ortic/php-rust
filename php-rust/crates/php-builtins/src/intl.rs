@@ -15,7 +15,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use php_runtime::Ctx;
-use php_types::icuio::{self, Coll, DateFmt, LocPart, NumArg, NumFmt, Trans, UErrorCode};
+use php_types::icuio::{self, Coll, DateFmt, Spoof, LocPart, NumArg, NumFmt, Trans, UErrorCode};
 use php_types::{convert, PhpArray, PhpError, PhpStr, Zval};
 
 enum Native {
@@ -23,6 +23,7 @@ enum Native {
     Coll(Coll),
     Trans(Trans),
     Date(DateFmt),
+    Spoof(Spoof),
 }
 
 thread_local! {
@@ -219,6 +220,7 @@ pub fn intl_clone(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
         Some(Native::Fmt(f)) => f.try_clone().map(Native::Fmt),
         Some(Native::Trans(t)) => t.try_clone().map(Native::Trans),
         Some(Native::Date(d)) => d.try_clone().map(Native::Date),
+        Some(Native::Spoof(d)) => d.try_clone().map(Native::Spoof),
         // Collator is uncloneable in PHP (the prelude never asks).
         _ => Err(icuio::U_ILLEGAL_ARGUMENT_ERROR),
     });
@@ -699,4 +701,51 @@ pub fn ichar_types(_: &[Zval], _: &mut Ctx) -> Result<Zval, PhpError> {
         let _ = a.append(Zval::Array(std::rc::Rc::new(r)));
     }
     Ok(Zval::Array(std::rc::Rc::new(a)))
+}
+
+// ------------------------------ Spoofchecker ------------------------------
+
+/// `__spoof($op, $h, $a, $b)`: 0 open → handle; 1 check($a) → bits; 2
+/// confusable($a, $b) → bits; 3 setChecks($a); 4 setAllowedLocales($a);
+/// 5 setRestrictionLevel($a); 6 setAllowedChars($a, $b options). Failures
+/// are false with the status in `__intl_status()`.
+pub fn spoof(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let op = arg_long(args, ctx, 0);
+    if op == 0 {
+        return Ok(handle_or_zero(Spoof::open().map(Native::Spoof)));
+    }
+    let h = arg_long(args, ctx, 1);
+    let r: Result<Zval, UErrorCode> = match op {
+        1 => {
+            let t = arg_bytes(args, ctx, 2);
+            with_spoof(h, |s| s.check(&t)).map(|v| Zval::Long(v as i64))
+        }
+        2 => {
+            let (a, b) = (arg_bytes(args, ctx, 2), arg_bytes(args, ctx, 3));
+            with_spoof(h, |s| s.confusable(&a, &b)).map(|v| Zval::Long(v as i64))
+        }
+        3 => {
+            let v = arg_long(args, ctx, 2) as i32;
+            with_spoof(h, |s| s.set_checks(v)).map(|_| Zval::Bool(true))
+        }
+        4 => {
+            let l = arg_bytes(args, ctx, 2);
+            with_spoof(h, |s| s.set_locales(&l)).map(|_| Zval::Bool(true))
+        }
+        5 => {
+            let v = arg_long(args, ctx, 2) as i32;
+            with_spoof(h, |s| Ok(s.set_level(v))).map(|_| Zval::Bool(true))
+        }
+        _ => {
+            let o = arg_long(args, ctx, 3) as u32;
+            u16_arg(args, ctx, 2).and_then(|p| with_spoof(h, |s| s.set_chars(&p, o))).map(|_| Zval::Bool(true))
+        }
+    };
+    Ok(ok_or_false(r))
+}
+fn with_spoof<R>(h: i64, f: impl FnOnce(&mut Spoof) -> Result<R, UErrorCode>) -> Result<R, UErrorCode> {
+    TABLE.with(|t| match t.borrow_mut().get_mut(&h) {
+        Some(Native::Spoof(n)) => f(n),
+        _ => Err(icuio::U_ILLEGAL_ARGUMENT_ERROR),
+    })
 }
