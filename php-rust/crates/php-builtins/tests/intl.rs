@@ -131,3 +131,156 @@ bool(true)
 bool(true)
 "##);
 }
+
+#[test]
+fn date_formatter_basics() {
+    let out = run(r##"
+date_default_timezone_set('Europe/Zurich');
+$f = new IntlDateFormatter('en_US', IntlDateFormatter::FULL, IntlDateFormatter::FULL);
+var_dump($f, $f->format(0), $f->format(1700000000.5), $f->getPattern(), $f->getTimeZoneId(), $f->getDateType(), $f->getTimeType(), $f->getCalendar(), $f->isLenient(), $f->getLocale());
+$g = new IntlDateFormatter('de_DE', IntlDateFormatter::LONG, IntlDateFormatter::SHORT, 'America/New_York');
+var_dump($g->format(new DateTime('2024-03-05 14:07:09', new DateTimeZone('UTC'))), $g->format(new DateTimeImmutable('@86400')));
+$p = new IntlDateFormatter('fr_FR', IntlDateFormatter::NONE, IntlDateFormatter::NONE, 'UTC', IntlDateFormatter::GREGORIAN, "EEEE d MMMM y 'à' HH:mm");
+var_dump($p->format(1700000000), $p->setPattern('yyyy-MM-dd'), $p->getPattern(), $p->format(1700000000), $p->parse('2023-11-14'), $p->parse('nope'), $p->getErrorCode(), $p->getErrorMessage(), intl_get_error_message());
+var_dump($p->parse('2023-11-14xyz', $pos), $pos);
+var_dump($p->format(['tm_sec'=>5,'tm_min'=>4,'tm_hour'=>3,'tm_mday'=>2,'tm_mon'=>0,'tm_year'=>124,'tm_wday'=>0,'tm_yday'=>0,'tm_isdst'=>0]));
+var_dump(IntlDateFormatter::formatObject(new DateTime('2024-03-05 14:07:09', new DateTimeZone('Asia/Tokyo'))));
+var_dump(IntlDateFormatter::formatObject(new DateTime('2024-03-05 14:07:09+02:00'), IntlDateFormatter::SHORT, 'en_GB'));
+var_dump(IntlDateFormatter::formatObject(new DateTime('2024-03-05 14:07:09'), [IntlDateFormatter::MEDIUM, IntlDateFormatter::NONE], 'ja'));
+var_dump(IntlDateFormatter::formatObject(new DateTimeImmutable('2024-03-05'), 'eeee, d MMM y', 'it'));
+var_dump(datefmt_create('en', 99, 0), intl_get_error_message());
+try { new IntlDateFormatter('en', 99, 0); } catch (Throwable $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; }
+try { new IntlDateFormatter('en', 0, 0, 'Nowhere/City'); } catch (Throwable $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; }
+try { new IntlDateFormatter('en', 0, 0, null, 7); } catch (Throwable $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; }
+try { $f->format('abc'); } catch (Throwable $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; }
+var_dump($f->format('abc'), intl_get_error_message());
+var_dump((new IntlDateFormatter('th_TH', 1, -1, 'UTC', IntlDateFormatter::TRADITIONAL))->format(0), (new IntlDateFormatter('th_TH', 1, -1, 'UTC'))->format(0));
+var_dump((new IntlDateFormatter('en', IntlDateFormatter::RELATIVE_MEDIUM, -1))->format(time()), (new IntlDateFormatter(null, null, null))->getDateType());
+$c = clone $f; var_dump($c->format(0)); $f->setLenient(false); var_dump($f->isLenient(), datefmt_get_pattern($g), datefmt_format($g, 0));
+var_dump($g->setTimeZone('Asia/Kolkata'), $g->getTimeZoneId(), $g->format(0));
+"##);
+    assert_eq!(out, r##"object(IntlDateFormatter)#1 (0) {
+}
+string(72) "Thursday, January 1, 1970 at 1:00:00 AM Central European Standard Time"
+string(74) "Tuesday, November 14, 2023 at 11:13:20 PM Central European Standard Time"
+string(37) "EEEE, MMMM d, y 'at' h:mm:ss a zzzz"
+string(13) "Europe/Zurich"
+int(0)
+int(0)
+int(1)
+bool(true)
+string(2) "en"
+string(22) "5. März 2024 um 09:07"
+string(23) "1. Januar 1970 um 19:00"
+string(31) "mardi 14 novembre 2023 à 22:13"
+bool(true)
+string(10) "yyyy-MM-dd"
+string(10) "2023-11-14"
+int(1699920000)
+bool(false)
+int(9)
+string(62) "IntlDateFormatter::parse(): Date parsing failed: U_PARSE_ERROR"
+string(12) "U_ZERO_ERROR"
+int(1699920000)
+int(10)
+string(10) "2024-01-02"
+string(25) "Mar 5, 2024, 2:07:09 PM"
+string(17) "05/03/2024, 14:07"
+string(10) "2024/03/05"
+string(20) "martedì, 5 mar 2024"
+NULL
+string(69) "datefmt_create(): invalid date format style: U_ILLEGAL_ARGUMENT_ERROR"
+IntlException: IntlDateFormatter::__construct(): invalid date format style
+IntlException: IntlDateFormatter::__construct(): No such time zone: "Nowhere/City"
+IntlException: IntlDateFormatter::__construct(): Invalid value for calendar type; it must be one of IntlDateFormatter::TRADITIONAL (locale's default calendar) or IntlDateFormatter::GREGORIAN. Alternatively, it can be an IntlCalendar object
+bool(false)
+string(133) "IntlDateFormatter::format(): string 'abc' is not numeric, which would be required for it to be a valid date: U_ILLEGAL_ARGUMENT_ERROR"
+string(25) "1 มกราคม 2513"
+string(25) "1 มกราคม 1970"
+string(5) "today"
+int(0)
+string(72) "Thursday, January 1, 1970 at 1:00:00 AM Central European Standard Time"
+bool(false)
+string(20) "d. MMMM y 'um' HH:mm"
+string(26) "31. Dezember 1969 um 19:00"
+bool(true)
+string(12) "Asia/Kolkata"
+string(23) "1. Januar 1970 um 05:30"
+"##);
+}
+
+#[test]
+fn date_formatter_edges() {
+    let out = run(r##"
+date_default_timezone_set('UTC');
+$f = new IntlDateFormatter("en",0,0,"UTC");
+var_dump($f->format(true), $f->getErrorMessage(), $f->format(null), $f->format("12.5"), $f->format(1e20), $f->format(new DateTimeZone("UTC")), $f->getErrorMessage());
+$f->parse("x", $p); var_dump($p, $f->getErrorMessage());
+try { datefmt_set_timezone($f, "Bad"); } catch (Throwable $e) { echo get_class($e),": ", $e->getMessage(), "\n"; }
+try { datefmt_create("en",0,0,"Bad"); } catch (Throwable $e) { echo get_class($e),": ", $e->getMessage(), "\n"; }
+var_dump(intl_get_error_message());
+$f->setCalendar(IntlDateFormatter::TRADITIONAL); var_dump($f->getCalendar(), $f->setCalendar(5), $f->getErrorMessage());
+var_dump((new IntlDateFormatter("en",0,0,new DateTimeZone("+05:30")))->getTimeZoneId());
+var_dump(IntlDateFormatter::formatObject(new DateTime("2024-01-01 00:00", new DateTimeZone("America/New_York")), "zzzz", "en"));
+var_dump(IntlDateFormatter::formatObject(new DateTime("2024-01-01 00:00"), IntlDateFormatter::LONG, "th_TH"));
+$t = new IntlDateFormatter('th_TH', 1, -1, 'UTC', IntlDateFormatter::GREGORIAN); $t->setCalendar(0); var_dump($t->format(0), $t->getCalendar());
+$t->setPattern('y'); $u = clone $t; $t->setPattern('MM'); var_dump($u->format(0), $t->format(0));
+print_r($f); var_dump((array)$f, json_encode($f));
+var_dump(IntlDateFormatter::create('en', 77, 0), intl_get_error_message());
+try { IntlDateFormatter::formatObject(new DateTime('2024-01-01'), [1]); } catch (Throwable $e) { echo get_class($e),": ", $e->getMessage(), "\n"; }
+try { IntlDateFormatter::formatObject(new DateTime('2024-01-01'), 99); } catch (Throwable $e) { echo get_class($e),": ", $e->getMessage(), "\n"; }
+try { IntlDateFormatter::formatObject('x'); } catch (Throwable $e) { echo get_class($e),": ", $e->getMessage(), "\n"; }
+$l = new IntlDateFormatter('de', 3, 3, 'Europe/Berlin'); var_dump($l->parse('31.12.23, 23:59'), $l->isLenient(), $l->parse('32.13.23, 25:61')); $l->setLenient(false); var_dump($l->parse('32.13.23, 25:61'));
+var_dump(datefmt_format_object(new DateTimeImmutable('2020-02-29 12:00:00.123456', new DateTimeZone('Europe/Rome')), 'HH:mm:ss.SSS zzz', 'en'));
+var_dump(IntlDateFormatter::formatObject(new DateTime("2024-01-01"), [1]), intl_get_error_message(), IntlDateFormatter::formatObject(new DateTime("2024-01-01"), 99), intl_get_error_message(), IntlDateFormatter::formatObject(new DateTime("2024-01-01"), [1, 99]), intl_get_error_message(), IntlDateFormatter::formatObject(new DateTime("2024-01-01"), 1.5), intl_get_error_message());
+var_dump($f->format(['tm_year' => 99, 'tm_mon' => 11, 'tm_mday' => 31, 'tm_hour' => 23]), $f);
+"##);
+    assert_eq!(out, r##"bool(false)
+string(80) "IntlDateFormatter::format(): invalid PHP type for date: U_ILLEGAL_ARGUMENT_ERROR"
+bool(false)
+string(69) "Thursday, January 1, 1970 at 12:00:12 AM Coordinated Universal Time"
+string(73) "Tuesday, December 20, 5828963 at 12:00:00 AM Coordinated Universal Time"
+bool(false)
+string(140) "IntlDateFormatter::format(): invalid object type for date/time (only IntlCalendar and DateTimeInterface permitted): U_ILLEGAL_ARGUMENT_ERROR"
+int(0)
+string(62) "IntlDateFormatter::parse(): Date parsing failed: U_PARSE_ERROR"
+IntlException: datefmt_set_timezone(): No such time zone: "Bad"
+IntlException: datefmt_create(): No such time zone: "Bad"
+string(12) "U_ZERO_ERROR"
+int(0)
+bool(false)
+string(250) "IntlDateFormatter::setCalendar(): Invalid value for calendar type; it must be one of IntlDateFormatter::TRADITIONAL (locale's default calendar) or IntlDateFormatter::GREGORIAN. Alternatively, it can be an IntlCalendar object: U_ILLEGAL_ARGUMENT_ERROR"
+string(9) "GMT+05:30"
+string(21) "Eastern Standard Time"
+string(101) "1 มกราคม 2024 เวลา 0 นาฬิกา 00 นาที 00 วินาที UTC"
+string(25) "1 มกราคม 2513"
+int(0)
+string(4) "2513"
+string(2) "01"
+IntlDateFormatter Object
+(
+)
+array(0) {
+}
+string(2) "{}"
+NULL
+string(80) "IntlDateFormatter::create(): invalid date format style: U_ILLEGAL_ARGUMENT_ERROR"
+TypeError: IntlDateFormatter::formatObject(): Argument #1 ($datetime) must be of type object, string given
+int(1704063540)
+bool(true)
+bool(false)
+bool(false)
+string(18) "12:00:00.123 GMT+1"
+bool(false)
+string(108) "IntlDateFormatter::formatObject(): bad format; if array, it must have two elements: U_ILLEGAL_ARGUMENT_ERROR"
+bool(false)
+string(97) "IntlDateFormatter::formatObject(): the date/time format type is invalid: U_ILLEGAL_ARGUMENT_ERROR"
+bool(false)
+string(131) "IntlDateFormatter::formatObject(): bad format; the time format (second element of the array) is not valid: U_ILLEGAL_ARGUMENT_ERROR"
+string(3) "1.5"
+string(131) "IntlDateFormatter::formatObject(): bad format; the time format (second element of the array) is not valid: U_ILLEGAL_ARGUMENT_ERROR"
+string(69) "Friday, December 31, 1999 at 11:00:00 PM Coordinated Universal Time"
+object(IntlDateFormatter)#1 (0) {
+}
+"##);
+}

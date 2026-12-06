@@ -96,6 +96,27 @@ icu_extern! {
     fn utrans_getUnicodeID(t: *const c_void, len: *mut i32) -> *const u16;
     fn utrans_openIDs(st: *mut UErrorCode) -> *mut c_void;
     fn utrans_transUChars(t: *const c_void, text: *mut u16, len: *mut i32, cap: i32, start: i32, limit: *mut i32, st: *mut UErrorCode);
+    fn udat_open(ts: i32, ds: i32, loc: *const c_char, tz: *const u16, tzl: i32, pat: *const u16, pl: i32, st: *mut UErrorCode) -> *mut c_void;
+    fn udat_close(f: *mut c_void);
+    fn udat_clone(f: *const c_void, st: *mut UErrorCode) -> *mut c_void;
+    fn udat_format(f: *const c_void, d: f64, out: *mut u16, cap: i32, pos: *mut c_void, st: *mut UErrorCode) -> i32;
+    fn udat_parse(f: *const c_void, t: *const u16, len: i32, pp: *mut i32, st: *mut UErrorCode) -> f64;
+    fn udat_toPattern(f: *const c_void, localized: bool, out: *mut u16, cap: i32, st: *mut UErrorCode) -> i32;
+    fn udat_applyPattern(f: *mut c_void, localized: bool, pat: *const u16, len: i32);
+    fn udat_isLenient(f: *const c_void) -> bool;
+    fn udat_setLenient(f: *mut c_void, v: bool);
+    fn udat_getLocaleByType(f: *const c_void, ty: i32, st: *mut UErrorCode) -> *const c_char;
+    fn udat_getCalendar(f: *const c_void) -> *const c_void;
+    fn udat_setCalendar(f: *mut c_void, cal: *const c_void);
+    fn ucal_open(tz: *const u16, tzl: i32, loc: *const c_char, ty: i32, st: *mut UErrorCode) -> *mut c_void;
+    fn ucal_clone(c: *const c_void, st: *mut UErrorCode) -> *mut c_void;
+    fn ucal_close(c: *mut c_void);
+    fn ucal_setTimeZone(c: *mut c_void, tz: *const u16, tzl: i32, st: *mut UErrorCode);
+    fn ucal_getTimeZoneID(c: *const c_void, out: *mut u16, cap: i32, st: *mut UErrorCode) -> i32;
+    fn ucal_clear(c: *mut c_void);
+    fn ucal_setDateTime(c: *mut c_void, y: i32, m: i32, d: i32, h: i32, mi: i32, s: i32, st: *mut UErrorCode);
+    fn ucal_getMillis(c: *const c_void, st: *mut UErrorCode) -> f64;
+    fn ucal_getCanonicalTimeZoneID(id: *const u16, len: i32, out: *mut u16, cap: i32, sys: *mut bool, st: *mut UErrorCode) -> i32;
     fn ucol_open(loc: *const c_char, st: *mut UErrorCode) -> *mut c_void;
     fn ucol_close(c: *mut c_void);
     fn ucol_strcoll(c: *const c_void, s: *const u16, sl: i32, t: *const u16, tl: i32) -> i32;
@@ -430,6 +451,150 @@ impl Drop for NumFmt {
     fn drop(&mut self) {
         // SAFETY: owned pointer from unum_open/unum_clone, closed exactly once.
         unsafe { sys::unum_close(self.0) }
+    }
+}
+
+// ----------------------------- date formats -----------------------------
+
+/// Whether ICU knows time zone `id` (Olson ID or custom "GMT+hh:mm").
+pub fn tz_known(id: &[u16]) -> bool {
+    let mut out = [0u16; 128];
+    let mut sys = false;
+    let mut st = U_ZERO_ERROR;
+    // SAFETY: valid slice in, sized buffer out.
+    unsafe { sys::ucal_getCanonicalTimeZoneID(id.as_ptr(), id.len() as i32, out.as_mut_ptr(), 128, &mut sys, &mut st) };
+    st <= 0
+}
+
+/// Milliseconds of a wall-clock date in time zone `tz` (proleptic per ICU's
+/// default Gregorian calendar), for formatting a localtime() array.
+pub fn wall_millis(tz: &[u16], f: [i32; 6]) -> Result<f64, UErrorCode> {
+    let mut st = U_ZERO_ERROR;
+    // SAFETY: calendar opened and closed here.
+    unsafe {
+        let c = sys::ucal_open(tz.as_ptr(), tz.len() as i32, c"".as_ptr(), 1, &mut st);
+        if st > 0 || c.is_null() {
+            return Err(st.max(U_ILLEGAL_ARGUMENT_ERROR));
+        }
+        sys::ucal_clear(c);
+        sys::ucal_setDateTime(c, f[0], f[1], f[2], f[3], f[4], f[5], &mut st);
+        let ms = sys::ucal_getMillis(c, &mut st);
+        sys::ucal_close(c);
+        if st > 0 { Err(st) } else { Ok(ms) }
+    }
+}
+
+/// An owned `UDateFormat*`.
+pub struct DateFmt(*mut c_void);
+
+impl DateFmt {
+    /// `udat_open`; a non-empty pattern forces `UDAT_PATTERN` styles (ext/intl).
+    /// `gregorian` swaps in a Gregorian calendar like IntlDateFormatter::GREGORIAN.
+    pub fn open(date: i32, time: i32, locale: &[u8], tz: &[u16], pattern: Option<&[u16]>, gregorian: bool) -> Result<DateFmt, UErrorCode> {
+        let l = cstr(locale);
+        let mut st = U_ZERO_ERROR;
+        let (pp, pl, ds, ts) = match pattern {
+            Some(p) if !p.is_empty() => (p.as_ptr(), p.len() as i32, -2, -2),
+            _ => (std::ptr::null(), 0, date, time),
+        };
+        // SAFETY: slices outlive the call; ICU copies what it keeps.
+        let f = unsafe { sys::udat_open(ts, ds, l.as_ptr(), tz.as_ptr(), tz.len() as i32, pp, pl, &mut st) };
+        if st > 0 || f.is_null() {
+            if !f.is_null() {
+                // SAFETY: from udat_open.
+                unsafe { sys::udat_close(f) };
+            }
+            return Err(st.max(U_ILLEGAL_ARGUMENT_ERROR));
+        }
+        let mut me = DateFmt(f);
+        me.set_calendar(locale, tz, gregorian)?;
+        Ok(me)
+    }
+    /// Replace the calendar: the locale's own (traditional) or Gregorian, in `tz`.
+    pub fn set_calendar(&mut self, locale: &[u8], tz: &[u16], gregorian: bool) -> Result<(), UErrorCode> {
+        let l = cstr(locale);
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: calendar opened here, adopted by copy, closed here.
+        unsafe {
+            let c = sys::ucal_open(tz.as_ptr(), tz.len() as i32, l.as_ptr(), if gregorian { 1 } else { 0 }, &mut st);
+            if st > 0 || c.is_null() {
+                return Err(st.max(U_ILLEGAL_ARGUMENT_ERROR));
+            }
+            sys::udat_setCalendar(self.0, c);
+            sys::ucal_close(c);
+        }
+        Ok(())
+    }
+    pub fn try_clone(&self) -> Result<DateFmt, UErrorCode> {
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: live formatter.
+        let f = unsafe { sys::udat_clone(self.0, &mut st) };
+        if st > 0 || f.is_null() {
+            return Err(st.max(U_ILLEGAL_ARGUMENT_ERROR));
+        }
+        Ok(DateFmt(f))
+    }
+    pub fn format(&self, millis: f64) -> Result<Vec<u8>, UErrorCode> {
+        let f = self.0;
+        // SAFETY: live formatter, sized buffer.
+        fill_u16(|out, cap, st| unsafe { sys::udat_format(f, millis, out, cap, std::ptr::null_mut(), st) }).map(|u| from_u16(&u))
+    }
+    pub fn parse(&self, text: &[u16], pos: &mut i32) -> Result<f64, UErrorCode> {
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: live formatter, valid slice and position.
+        let v = unsafe { sys::udat_parse(self.0, text.as_ptr(), text.len() as i32, pos, &mut st) };
+        if st > 0 { Err(st) } else { Ok(v) }
+    }
+    pub fn pattern(&self) -> Result<Vec<u8>, UErrorCode> {
+        let f = self.0;
+        // SAFETY: live formatter, sized buffer.
+        fill_u16(|out, cap, st| unsafe { sys::udat_toPattern(f, false, out, cap, st) }).map(|u| from_u16(&u))
+    }
+    pub fn set_pattern(&mut self, pat: &[u16]) {
+        // SAFETY: live formatter; ICU copies the pattern.
+        unsafe { sys::udat_applyPattern(self.0, false, pat.as_ptr(), pat.len() as i32) }
+    }
+    pub fn lenient(&self) -> bool {
+        // SAFETY: live formatter.
+        unsafe { sys::udat_isLenient(self.0) }
+    }
+    pub fn set_lenient(&mut self, v: bool) {
+        // SAFETY: live formatter.
+        unsafe { sys::udat_setLenient(self.0, v) }
+    }
+    pub fn locale(&self, ty: i32) -> Result<Vec<u8>, UErrorCode> {
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: live formatter; result owned by it.
+        let p = unsafe { sys::udat_getLocaleByType(self.0, ty, &mut st) };
+        if st > 0 { Err(st) } else { Ok(static_cstr(p)) }
+    }
+    pub fn tz_id(&self) -> Result<Vec<u8>, UErrorCode> {
+        // SAFETY: the calendar is owned by the live formatter.
+        let c = unsafe { sys::udat_getCalendar(self.0) };
+        fill_u16(|out, cap, st| unsafe { sys::ucal_getTimeZoneID(c, out, cap, st) }).map(|u| from_u16(&u))
+    }
+    pub fn set_tz(&mut self, tz: &[u16]) -> Result<(), UErrorCode> {
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: clone of the formatter's calendar, re-adopted by copy, closed.
+        unsafe {
+            let c = sys::ucal_clone(sys::udat_getCalendar(self.0), &mut st);
+            if st > 0 || c.is_null() {
+                return Err(st.max(U_ILLEGAL_ARGUMENT_ERROR));
+            }
+            sys::ucal_setTimeZone(c, tz.as_ptr(), tz.len() as i32, &mut st);
+            if st <= 0 {
+                sys::udat_setCalendar(self.0, c);
+            }
+            sys::ucal_close(c);
+        }
+        if st > 0 { Err(st) } else { Ok(()) }
+    }
+}
+
+impl Drop for DateFmt {
+    fn drop(&mut self) {
+        // SAFETY: owned pointer from udat_open/clone, closed exactly once.
+        unsafe { sys::udat_close(self.0) }
     }
 }
 

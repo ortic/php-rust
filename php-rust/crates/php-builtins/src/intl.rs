@@ -15,13 +15,14 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use php_runtime::Ctx;
-use php_types::icuio::{self, Coll, LocPart, NumArg, NumFmt, Trans, UErrorCode};
+use php_types::icuio::{self, Coll, DateFmt, LocPart, NumArg, NumFmt, Trans, UErrorCode};
 use php_types::{convert, PhpArray, PhpError, PhpStr, Zval};
 
 enum Native {
     Fmt(NumFmt),
     Coll(Coll),
     Trans(Trans),
+    Date(DateFmt),
 }
 
 thread_local! {
@@ -92,6 +93,14 @@ pub fn intl_err_set(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
     let msg = arg_bytes(args, ctx, 1);
     ERROR.with(|e| *e.borrow_mut() = (code, msg));
     Ok(Zval::Null)
+}
+/// `__intl_err_get()` → [code, raw message] of the global error.
+pub fn intl_err_get(_: &[Zval], _: &mut Ctx) -> Result<Zval, PhpError> {
+    let (c, m) = ERROR.with(|e| e.borrow().clone());
+    let mut a = PhpArray::new();
+    let _ = a.append(Zval::Long(c));
+    let _ = a.append(str_z(m));
+    Ok(Zval::Array(std::rc::Rc::new(a)))
 }
 pub fn intl_status(_: &[Zval], _: &mut Ctx) -> Result<Zval, PhpError> {
     Ok(Zval::Long(STATUS.with(|s| s.get()) as i64))
@@ -203,6 +212,7 @@ pub fn intl_clone(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
     let dup = TABLE.with(|t| match t.borrow().get(&h) {
         Some(Native::Fmt(f)) => f.try_clone().map(Native::Fmt),
         Some(Native::Trans(t)) => t.try_clone().map(Native::Trans),
+        Some(Native::Date(d)) => d.try_clone().map(Native::Date),
         // Collator is uncloneable in PHP (the prelude never asks).
         _ => Err(icuio::U_ILLEGAL_ARGUMENT_ERROR),
     });
@@ -316,6 +326,7 @@ pub fn intl_obj_locale(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
     let r = TABLE.with(|t| match t.borrow().get(&h) {
         Some(Native::Fmt(f)) => f.locale(ty),
         Some(Native::Coll(c)) => c.locale(ty),
+        Some(Native::Date(d)) => d.locale(ty),
         _ => Err(icuio::U_ILLEGAL_ARGUMENT_ERROR),
     });
     Ok(ok_or_false(r.map(str_z)))
@@ -485,4 +496,83 @@ pub fn trans_ids(_: &[Zval], _: &mut Ctx) -> Result<Zval, PhpError> {
         }
         Zval::Array(std::rc::Rc::new(a))
     })))
+}
+
+// ----------------------------- date formats -----------------------------
+
+fn with_date<R>(h: i64, f: impl FnOnce(&mut DateFmt) -> Result<R, UErrorCode>) -> Result<R, UErrorCode> {
+    TABLE.with(|t| match t.borrow_mut().get_mut(&h) {
+        Some(Native::Date(n)) => f(n),
+        _ => Err(icuio::U_ILLEGAL_ARGUMENT_ERROR),
+    })
+}
+/// `__datefmt_tz_ok($id)` — whether ICU knows the zone.
+pub fn datefmt_tz_ok(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    Ok(Zval::Bool(u16_arg(args, ctx, 0).is_ok_and(|id| icuio::tz_known(&id))))
+}
+/// `__datefmt_open($locale, $date, $time, $tz, $pattern, $gregorian)` → handle | 0.
+pub fn datefmt_open(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let loc = arg_bytes(args, ctx, 0);
+    let (d, t) = (arg_long(args, ctx, 1) as i32, arg_long(args, ctx, 2) as i32);
+    let greg = args.get(5).is_some_and(convert::is_true_silent);
+    let r = u16_arg(args, ctx, 3).and_then(|tz| {
+        let pat = match args.get(4).map(|v| v.deref_clone()) {
+            Some(Zval::Null) | None => None,
+            Some(_) => Some(u16_arg(args, ctx, 4)?),
+        };
+        DateFmt::open(d, t, &loc, &tz, pat.as_deref(), greg)
+    });
+    Ok(handle_or_zero(r.map(Native::Date)))
+}
+/// `__datefmt_format($h, $millis)` → string | false.
+pub fn datefmt_format(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let h = arg_long(args, ctx, 0);
+    let ms = args.get(1).map(convert::to_double).unwrap_or(0.0);
+    Ok(ok_or_false(with_date(h, |f| f.format(ms)).map(str_z)))
+}
+/// `__datefmt_wall($tz, $y, $mon0, $mday, $h, $m, $s)` → millis | false.
+pub fn datefmt_wall(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let mut f = [0i32; 6];
+    for (i, v) in f.iter_mut().enumerate() {
+        *v = arg_long(args, ctx, i + 1) as i32;
+    }
+    Ok(ok_or_false(u16_arg(args, ctx, 0).and_then(|tz| icuio::wall_millis(&tz, f)).map(Zval::Double)))
+}
+/// `__datefmt_parse($h, $text, $pos)` → millis (float) | false; end in `__intl_pos()`.
+pub fn datefmt_parse(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let h = arg_long(args, ctx, 0);
+    let mut pos = arg_long(args, ctx, 2) as i32;
+    let r = u16_arg(args, ctx, 1).and_then(|t| with_date(h, |f| f.parse(&t, &mut pos)));
+    POS.with(|p| p.set(pos as i64));
+    Ok(ok_or_false(r.map(Zval::Double)))
+}
+/// `__datefmt_get($h, $what)`: 0 pattern, 1 lenient, 2 time zone ID.
+pub fn datefmt_get(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let h = arg_long(args, ctx, 0);
+    let what = arg_long(args, ctx, 1);
+    Ok(ok_or_false(with_date(h, |f| match what {
+        0 => f.pattern().map(str_z),
+        1 => Ok(Zval::Bool(f.lenient())),
+        _ => f.tz_id().map(str_z),
+    })))
+}
+/// `__datefmt_set($h, $what, $value[, $locale])`: 0 pattern, 1 lenient,
+/// 2 time zone, 3 calendar (value = gregorian?, arg 3 the locale, arg 4 the tz).
+pub fn datefmt_set(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let h = arg_long(args, ctx, 0);
+    let what = arg_long(args, ctx, 1);
+    let r = match what {
+        0 => u16_arg(args, ctx, 2).and_then(|p| with_date(h, |f| Ok(f.set_pattern(&p)))),
+        1 => {
+            let v = args.get(2).is_some_and(convert::is_true_silent);
+            with_date(h, |f| Ok(f.set_lenient(v)))
+        }
+        2 => u16_arg(args, ctx, 2).and_then(|tz| with_date(h, |f| f.set_tz(&tz))),
+        _ => {
+            let greg = args.get(2).is_some_and(convert::is_true_silent);
+            let loc = arg_bytes(args, ctx, 3);
+            u16_arg(args, ctx, 4).and_then(|tz| with_date(h, |f| f.set_calendar(&loc, &tz, greg)))
+        }
+    };
+    Ok(ok_or_false(r.map(|_| Zval::Bool(true))))
 }

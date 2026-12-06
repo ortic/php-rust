@@ -7,8 +7,9 @@
 // except getErrorCode/getErrorMessage, the object's; a failure sets both to
 // "<fn>(): <text>" + the ICU code. The `__*` helper methods take the calling
 // function's name so the procedural twins report under their own name.
-// Not modelled yet: IntlDateFormatter, MessageFormatter, IntlChar,
-// BreakIterator, Spoofchecker, ResourceBundle.
+// Not modelled yet: MessageFormatter, IntlChar, IntlCalendar/IntlTimeZone
+// (and the IntlDateFormatter methods that return them), BreakIterator,
+// Spoofchecker, ResourceBundle.
 
 class IntlException extends Exception {}
 
@@ -750,3 +751,237 @@ function transliterator_transliterate(Transliterator|string $transliterator, str
 }
 function transliterator_get_error_code(Transliterator $transliterator): int|false { return $transliterator->getErrorCode(); }
 function transliterator_get_error_message(Transliterator $transliterator): string|false { return $transliterator->getErrorMessage(); }
+
+class IntlDateFormatter {
+    const FULL = 0; const LONG = 1; const MEDIUM = 2; const SHORT = 3; const NONE = -1;
+    const RELATIVE_FULL = 128; const RELATIVE_LONG = 129; const RELATIVE_MEDIUM = 130;
+    const RELATIVE_SHORT = 131; const PATTERN = -2; const GREGORIAN = 1; const TRADITIONAL = 0;
+
+    private $__h = 0;
+    private $__ec = 0;
+    private $__em = '';
+    private $__date = 0;
+    private $__time = 0;
+    private $__cal = 1;
+    private $__loc = '';
+    private static $__quiet = null;
+
+    public function __construct(?string $locale, ?int $dateType = self::FULL, ?int $timeType = self::FULL,
+                                $timezone = null, $calendar = null, ?string $pattern = null) {
+        $fn = self::$__quiet ?? 'IntlDateFormatter::__construct';
+        $quiet = self::$__quiet !== null;
+        self::$__quiet = null;
+        __intl_err(0, '');
+        $locale = ($locale === null || $locale === '') ? Locale::__default() : $locale;
+        if (strlen($locale) > INTL_MAX_LOCALE_LEN || __intl_loc_iso3($locale) === '') {
+            throw new ValueError($fn . '(): Argument #1 ($locale) "' . $locale . '" is invalid');
+        }
+        $dateType ??= self::FULL;
+        $timeType ??= self::FULL;
+        $msg = null;
+        if (!self::__styleOk($dateType)) { $msg = 'invalid date format style'; }
+        elseif (!self::__styleOk($timeType)) { $msg = 'invalid time format style'; }
+        elseif ($calendar !== null && $calendar !== self::GREGORIAN && $calendar !== self::TRADITIONAL) { $msg = self::__calMsg(); }
+        if ($msg !== null) {
+            __intl_err(U_ILLEGAL_ARGUMENT_ERROR, $fn . '(): ' . $msg);
+            if (!$quiet) { throw new IntlException($fn . '(): ' . $msg); }
+            return;
+        }
+        $tz = self::__tz($fn, $timezone);
+        $this->__cal = $calendar ?? self::GREGORIAN;
+        $this->__h = __datefmt_open($locale, $dateType, $timeType, $tz, $pattern, $this->__cal === self::GREGORIAN);
+        if ($this->__h === 0) {
+            $st = __intl_status();
+            $m = ($st === U_INVALID_CHAR_FOUND) ? 'error converting pattern to UTF-16' : 'date formatter creation failed';
+            __intl_err($st, $fn . '(): ' . $m);
+            if (!$quiet) { throw new IntlException($fn . '(): ' . $m); }
+            return;
+        }
+        $this->__date = $dateType;
+        $this->__time = $timeType;
+        $this->__loc = $locale;
+    }
+    public function __destruct() { if ($this->__h !== 0) { __intl_free($this->__h); } }
+    public function __clone() {
+        $h = __intl_clone($this->__h);
+        $this->__h = $h;
+        if ($h === 0) { throw new Error('Cannot clone object of class IntlDateFormatter'); }
+    }
+    public static function create(?string $locale, ?int $dateType = self::FULL, ?int $timeType = self::FULL,
+                                  $timezone = null, $calendar = null, ?string $pattern = null): ?IntlDateFormatter {
+        return self::__create('IntlDateFormatter::create', $locale, $dateType, $timeType, $timezone, $calendar, $pattern);
+    }
+    public static function __create($fn, $locale, $dateType, $timeType, $timezone, $calendar, $pattern) {
+        self::$__quiet = $fn;
+        $f = new IntlDateFormatter($locale, $dateType, $timeType, $timezone, $calendar, $pattern);
+        return $f->__h === 0 ? null : $f;
+    }
+    public static function __styleOk($s) {
+        return ($s >= -2 && $s <= 3) || ($s >= 128 && $s <= 131);
+    }
+    public static function __calMsg() {
+        return "Invalid value for calendar type; it must be one of IntlDateFormatter::TRADITIONAL (locale's default calendar) or IntlDateFormatter::GREGORIAN. Alternatively, it can be an IntlCalendar object";
+    }
+    // timezone_process_timezone_argument: null → PHP's default zone; a
+    // DateTimeZone by name, offsets as ICU's "GMT+hh:mm"; unknown → throws.
+    public static function __tz($fn, $tz) {
+        if ($tz === null) { $id = date_default_timezone_get(); }
+        elseif ($tz instanceof DateTimeZone) {
+            $id = $tz->getName();
+            if ($id !== '' && ($id[0] === '+' || $id[0] === '-')) { $id = 'GMT' . $id; }
+        } else { $id = (string)$tz; }
+        if (!__datefmt_tz_ok($id)) {
+            throw new IntlException($fn . '(): No such time zone: "' . $id . '"');
+        }
+        return $id;
+    }
+    public function __reset() { $this->__ec = 0; $this->__em = ''; __intl_err(0, ''); }
+    public function __fail($fn, $msg, $code = null) {
+        $this->__ec = $code ?? __intl_status();
+        $this->__em = $fn . '(): ' . $msg;
+        __intl_err($this->__ec, $this->__em);
+        return false;
+    }
+    // intl_zval_to_millis.
+    public function __millis($fn, $v) {
+        if (is_int($v) || is_float($v)) { return $v * 1000.0; }
+        if (is_string($v)) {
+            if (is_numeric($v)) { return ($v + 0) * 1000.0; }
+            return $this->__fail($fn, "string '" . $v . "' is not numeric, which would be required for it to be a valid date", U_ILLEGAL_ARGUMENT_ERROR);
+        }
+        if ($v instanceof DateTimeInterface) { return $v->getTimestamp() * 1000.0 + ((int)$v->format('u')) / 1000; }
+        if (is_object($v)) {
+            return $this->__fail($fn, 'invalid object type for date/time (only IntlCalendar and DateTimeInterface permitted)', U_ILLEGAL_ARGUMENT_ERROR);
+        }
+        if (is_array($v)) {
+            $t = [];
+            foreach (['tm_year', 'tm_mon', 'tm_mday', 'tm_hour', 'tm_min', 'tm_sec'] as $k) { $t[] = isset($v[$k]) ? (int)$v[$k] : 0; }
+            $r = __datefmt_wall(__datefmt_get($this->__h, 2), $t[0] + 1900, $t[1], $t[2], $t[3], $t[4], $t[5]);
+            return $r === false ? $this->__fail($fn, 'Date formatting failed') : $r;
+        }
+        return $this->__fail($fn, 'invalid PHP type for date', U_ILLEGAL_ARGUMENT_ERROR);
+    }
+    public function format($datetime): string|false { return $this->__format('IntlDateFormatter::format', $datetime); }
+    public function __format($fn, $datetime) {
+        $this->__reset();
+        $ms = $this->__millis($fn, $datetime);
+        if ($ms === false) { return false; }
+        $r = __datefmt_format($this->__h, $ms);
+        return $r === false ? $this->__fail($fn, 'Date formatting failed') : $r;
+    }
+    public static function formatObject($datetime, $format = null, ?string $locale = null): string|false {
+        return self::__formatObject('IntlDateFormatter::formatObject', $datetime, $format, $locale);
+    }
+    // Unlike the methods, formatObject never clears the global error: a
+    // success leaves the previous one in place.
+    public static function __formatObject($fn, $datetime, $format, $locale) {
+        if (!($datetime instanceof DateTimeInterface)) {
+            throw new TypeError($fn . '(): Argument #1 ($datetime) must be of type object, ' . get_debug_type($datetime) . ' given');
+        }
+        $date = $time = self::MEDIUM; $pattern = null; $bad = null;
+        if (is_array($format)) {
+            $fm = array_values($format);
+            if (count($fm) !== 2) { $bad = 'bad format; if array, it must have two elements'; }
+            else {
+                [$date, $time] = [(int)$fm[0], (int)$fm[1]];
+                if (!self::__styleOk($date)) { $bad = 'bad format; the date format (first element of the array) is not valid'; }
+                elseif (!self::__styleOk($time)) { $bad = 'bad format; the time format (second element of the array) is not valid'; }
+            }
+        } elseif (is_int($format)) {
+            $date = $time = $format;
+            if (!self::__styleOk($format)) { $bad = 'the date/time format type is invalid'; }
+        } elseif ($format !== null) { $pattern = (string)$format; }
+        if ($bad !== null) {
+            __intl_err(U_ILLEGAL_ARGUMENT_ERROR, $fn . '(): ' . $bad);
+            return false;
+        }
+        [$ec, $em] = __intl_err_get();
+        $f = self::__create($fn, $locale, $date, $time, $datetime->getTimezone(), self::GREGORIAN, $pattern);
+        if ($f === null) { return false; }
+        $r = $f->__format($fn, $datetime);
+        if ($r !== false) { __intl_err($ec, $em); }
+        return $r;
+    }
+    public function parse(string $string, &$offset = null): int|float|false {
+        return $this->__parse('IntlDateFormatter::parse', $string, $offset, func_num_args() > 1);
+    }
+    public function __parse($fn, $string, &$offset, $hasOffset) {
+        $this->__reset();
+        $r = __datefmt_parse($this->__h, $string, $hasOffset ? (int)$offset : 0);
+        if ($hasOffset) { $offset = __intl_pos(); }
+        if ($r === false) { return $this->__fail($fn, 'Date parsing failed'); }
+        $r /= 1000;
+        return ($r > PHP_INT_MAX || $r < PHP_INT_MIN) ? $r : (int)$r;
+    }
+    public function getDateType(): int|false { $this->__reset(); return $this->__date; }
+    public function getTimeType(): int|false { $this->__reset(); return $this->__time; }
+    public function getCalendar(): int|false { $this->__reset(); return $this->__cal; }
+    public function setCalendar($calendar): bool { return $this->__setCalendar('IntlDateFormatter::setCalendar', $calendar); }
+    public function __setCalendar($fn, $calendar) {
+        $this->__reset();
+        $calendar ??= self::GREGORIAN;
+        if ($calendar !== self::GREGORIAN && $calendar !== self::TRADITIONAL) {
+            return $this->__fail($fn, self::__calMsg(), U_ILLEGAL_ARGUMENT_ERROR);
+        }
+        if (__datefmt_set($this->__h, 3, $calendar === self::GREGORIAN, $this->__loc, __datefmt_get($this->__h, 2)) === false) {
+            return $this->__fail($fn, 'Error setting calendar');
+        }
+        $this->__cal = $calendar;
+        return true;
+    }
+    public function getTimeZoneId(): string|false { $this->__reset(); return __datefmt_get($this->__h, 2); }
+    public function setTimeZone($timezone): bool { return $this->__setTimeZone('IntlDateFormatter::setTimeZone', $timezone); }
+    public function __setTimeZone($fn, $timezone) {
+        $this->__reset();
+        $id = self::__tz($fn, $timezone);
+        return __datefmt_set($this->__h, 2, $id) === false ? $this->__fail($fn, 'Error setting time zone') : true;
+    }
+    public function getPattern(): string|false {
+        $this->__reset();
+        $r = __datefmt_get($this->__h, 0);
+        return $r === false ? $this->__fail('IntlDateFormatter::getPattern', 'Error getting formatter pattern') : $r;
+    }
+    public function setPattern(string $pattern): bool { return $this->__setPattern('IntlDateFormatter::setPattern', $pattern); }
+    public function __setPattern($fn, $pattern) {
+        $this->__reset();
+        return __datefmt_set($this->__h, 0, $pattern) === false
+            ? $this->__fail($fn, 'Error converting pattern to UTF-16') : true;
+    }
+    public function getLocale(int $type = ULOC_ACTUAL_LOCALE): string|false {
+        $this->__reset();
+        $r = __intl_obj_locale($this->__h, $type);
+        return $r === false ? $this->__fail('IntlDateFormatter::getLocale', 'Error getting locale') : $r;
+    }
+    public function isLenient(): bool { $this->__reset(); return __datefmt_get($this->__h, 1); }
+    public function setLenient(bool $lenient): void { $this->__reset(); __datefmt_set($this->__h, 1, $lenient); }
+    public function getErrorCode(): int { __intl_err(0, ''); return $this->__ec; }
+    public function getErrorMessage(): string {
+        __intl_err(0, '');
+        return $this->__em === '' ? intl_error_name($this->__ec) : $this->__em . ': ' . intl_error_name($this->__ec);
+    }
+}
+
+function datefmt_create(?string $locale, ?int $dateType = IntlDateFormatter::FULL, ?int $timeType = IntlDateFormatter::FULL,
+                        $timezone = null, $calendar = null, ?string $pattern = null): ?IntlDateFormatter {
+    return IntlDateFormatter::__create('datefmt_create', $locale, $dateType, $timeType, $timezone, $calendar, $pattern);
+}
+function datefmt_format(IntlDateFormatter $formatter, $datetime): string|false { return $formatter->__format('datefmt_format', $datetime); }
+function datefmt_format_object($datetime, $format = null, ?string $locale = null): string|false {
+    return IntlDateFormatter::__formatObject('datefmt_format_object', $datetime, $format, $locale);
+}
+function datefmt_parse(IntlDateFormatter $formatter, string $string, &$offset = null): int|float|false {
+    return $formatter->__parse('datefmt_parse', $string, $offset, func_num_args() > 2);
+}
+function datefmt_get_datetype(IntlDateFormatter $formatter): int|false { return $formatter->getDateType(); }
+function datefmt_get_timetype(IntlDateFormatter $formatter): int|false { return $formatter->getTimeType(); }
+function datefmt_get_calendar(IntlDateFormatter $formatter): int|false { return $formatter->getCalendar(); }
+function datefmt_set_calendar(IntlDateFormatter $formatter, $calendar): bool { return $formatter->__setCalendar('datefmt_set_calendar', $calendar); }
+function datefmt_get_timezone_id(IntlDateFormatter $formatter): string|false { return $formatter->getTimeZoneId(); }
+function datefmt_set_timezone(IntlDateFormatter $formatter, $timezone): bool { return $formatter->__setTimeZone('datefmt_set_timezone', $timezone); }
+function datefmt_get_pattern(IntlDateFormatter $formatter): string|false { return $formatter->getPattern(); }
+function datefmt_set_pattern(IntlDateFormatter $formatter, string $pattern): bool { return $formatter->__setPattern('datefmt_set_pattern', $pattern); }
+function datefmt_get_locale(IntlDateFormatter $formatter, int $type = ULOC_ACTUAL_LOCALE): string|false { return $formatter->getLocale($type); }
+function datefmt_is_lenient(IntlDateFormatter $formatter): bool { return $formatter->isLenient(); }
+function datefmt_set_lenient(IntlDateFormatter $formatter, bool $lenient): void { $formatter->setLenient($lenient); }
+function datefmt_get_error_code(IntlDateFormatter $formatter): int { return $formatter->getErrorCode(); }
+function datefmt_get_error_message(IntlDateFormatter $formatter): string { return $formatter->getErrorMessage(); }

@@ -531,6 +531,7 @@ pub fn registry() -> Registry {
     add(b"intl_is_failure", intl::intl_is_failure);
     add(b"__intl_err", intl::intl_err_set);
     add(b"__intl_status", intl::intl_status);
+    add(b"__intl_err_get", intl::intl_err_get);
     add(b"__intl_pos", intl::intl_pos);
     add(b"__intl_str", intl::intl_str);
     add(b"__intl_free", intl::intl_free);
@@ -562,6 +563,13 @@ pub fn registry() -> Registry {
     add(b"__trans_id", intl::trans_id);
     add(b"__trans_run", intl::trans_run);
     add(b"__trans_ids", intl::trans_ids);
+    add(b"__datefmt_tz_ok", intl::datefmt_tz_ok);
+    add(b"__datefmt_open", intl::datefmt_open);
+    add(b"__datefmt_format", intl::datefmt_format);
+    add(b"__datefmt_wall", intl::datefmt_wall);
+    add(b"__datefmt_parse", intl::datefmt_parse);
+    add(b"__datefmt_get", intl::datefmt_get);
+    add(b"__datefmt_set", intl::datefmt_set);
     add(b"number_format", string::number_format);
     add(b"version_compare", string::version_compare);
     add(b"openssl_x509_parse", openssl::openssl_x509_parse);
