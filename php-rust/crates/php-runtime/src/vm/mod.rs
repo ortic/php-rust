@@ -11354,6 +11354,17 @@ impl<'m> Vm<'m> {
                     // produce "10", not true: symfony's
                     // addCacheControlDirective(bool|string) relies on it).
                     use crate::hir::ScalarType as St;
+                    // zend_verify_weak_scalar_type_hint: a string given to a
+                    // union holding BOTH int and float takes the type
+                    // is_numeric_string reports ("12.5" → 12.5, " 3.0 " → 3.0).
+                    let has = |s: St| members.iter().any(|k| matches!(k, HintKind::Scalar(m) if *m == s));
+                    if let (Zval::Str(s), true) = (v, has(St::Int) && has(St::Float)) {
+                        match php_types::numstr::parse_numeric(s.as_bytes()) {
+                            Some(php_types::numstr::Num::Long(l)) => return Ok(Zval::Long(l)),
+                            Some(php_types::numstr::Num::Double(d)) => return Ok(Zval::Double(d)),
+                            None => {}
+                        }
+                    }
                     for want in [St::Int, St::Float, St::String, St::Bool] {
                         if !members.iter().any(|k| matches!(k, HintKind::Scalar(s) if *s == want))
                         {

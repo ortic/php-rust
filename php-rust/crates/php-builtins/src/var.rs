@@ -205,8 +205,9 @@ pub(crate) fn dump(
             }
             // Opaque handle classes: PHP's native DeflateContext/InflateContext
             // have NO properties — phpr's backing `__id` (into the host context
-            // table) is internal and hidden, matching `object(X)#N (0) {}`.
-            if matches!(obj.class_name.as_bytes(), b"DeflateContext" | b"InflateContext") {
+            // table) is internal and hidden, matching `object(X)#N (0) {}`. Same for
+            // ext/intl's NumberFormatter / Collator (handle + error pair).
+            if matches!(obj.class_name.as_bytes(), b"DeflateContext" | b"InflateContext" | b"NumberFormatter" | b"Collator") {
                 out.extend_from_slice(
                     format!("object({})#{} (0) {{\n", String::from_utf8_lossy(obj.class_name.as_bytes()), obj.id)
                         .as_bytes(),

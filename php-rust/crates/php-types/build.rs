@@ -31,7 +31,53 @@ fn main() {
     if libxml_uses_new_xpath_names() {
         println!("cargo:rustc-cfg=libxml_xpath_new_names");
     }
+    // ext/intl (src/icuio.rs): the **system** ICU (libicuuc + libicui18n), the
+    // library the oracle's intl links. ICU renames its C symbols per major
+    // version (`unum_open_78`); the suffix is probed here.
+    let (icu_version, icu_dir) = icu_probe();
+    if let Some(dir) = icu_dir {
+        println!("cargo:rustc-link-search=native={dir}");
+    }
+    let major = icu_version.split('.').next().unwrap_or("");
+    let suffix = match std::env::var("PHPR_ICU_RENAMING").as_deref() {
+        Ok("0") => String::new(),
+        _ if major.is_empty() => String::new(),
+        _ => format!("_{major}"),
+    };
+    println!("cargo:rustc-env=PHPR_ICU_SUFFIX={suffix}");
+    println!("cargo:rustc-env=PHPR_ICU_VERSION={icu_version}");
+    println!("cargo:rerun-if-env-changed=PHPR_ICU_VERSION");
+    println!("cargo:rerun-if-env-changed=PHPR_ICU_RENAMING");
+    println!("cargo:rustc-link-lib=dylib=icui18n");
+    println!("cargo:rustc-link-lib=dylib=icuuc");
     println!("cargo:rerun-if-changed=build.rs");
+}
+
+/// The installed ICU's full version ("78.2") and, on macOS, the keg's lib dir.
+/// `PHPR_ICU_VERSION` overrides; then `pkg-config icu-uc`; macOS falls back to
+/// the Homebrew `icu4c` keg's `libicuuc.<major>.dylib`.
+fn icu_probe() -> (String, Option<String>) {
+    let keg = if cfg!(target_os = "macos") {
+        ["/opt/homebrew/opt/icu4c/lib", "/usr/local/opt/icu4c/lib"]
+            .iter()
+            .find(|d| std::path::Path::new(d).is_dir())
+            .map(|d| d.to_string())
+    } else {
+        None
+    };
+    if let Ok(v) = std::env::var("PHPR_ICU_VERSION") {
+        return (v, keg);
+    }
+    let mut cmd = std::process::Command::new("pkg-config");
+    if let Some(k) = &keg {
+        cmd.env("PKG_CONFIG_PATH", format!("{k}/pkgconfig"));
+    }
+    if let Ok(out) = cmd.args(["--modversion", "icu-uc"]).output() {
+        if out.status.success() {
+            return (String::from_utf8_lossy(&out.stdout).trim().to_string(), keg);
+        }
+    }
+    (String::new(), keg)
 }
 
 

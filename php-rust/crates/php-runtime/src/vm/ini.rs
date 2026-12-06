@@ -235,6 +235,12 @@ impl IniTable {
         // __tidy_new at doc creation.
         add("tidy.clean_output", "0", INI_USER, true, false);
         add("tidy.default_config", "", INI_SYSTEM, false, false);
+        // ext/intl (php_intl.c PHP_INI): Locale::getDefault/setDefault read and
+        // write intl.default_locale ("" → ICU's default); the other two are
+        // stored only (phpr never raises intl errors as warnings/exceptions).
+        add("intl.default_locale", "", INI_ALL, true, false);
+        add("intl.error_level", "0", INI_ALL, true, false);
+        add("intl.use_exceptions", "0", INI_ALL, true, false);
         drop(add);
         // upload_tmp_dir e open_basedir partono NULL (ini_get → "",
         // ini_get_all → NULL, WP-16 probe). open_basedir è settable —

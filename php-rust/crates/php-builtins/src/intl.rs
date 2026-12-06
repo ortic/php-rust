@@ -1,0 +1,380 @@
+//! ext/intl host helpers over the system ICU (`php_types::icuio`), backing the
+//! prelude `NumberFormatter` / `Collator` / `Locale` classes and their
+//! procedural twins (lower/prelude/intl.php). The prelude owns PHP semantics
+//! (argument checks, messages, the per-object and global error pair); these
+//! helpers only drive ICU.
+//!
+//! Model (pattern `__tidy_*`): every live formatter / collator is an
+//! `icuio::{NumFmt, Coll}` in a per-thread table, addressed by an int handle
+//! held in the prelude object (freed by its `__destruct` via `__intl_free`;
+//! `__clone` duplicates the native object). Handle 0 = open failed. A call's
+//! ICU status is readable right after it through `__intl_status()`; parse
+//! positions and parsed currency codes ride `__intl_pos()` / `__intl_str()`.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+
+use php_runtime::Ctx;
+use php_types::icuio::{self, Coll, LocPart, NumArg, NumFmt, UErrorCode};
+use php_types::{convert, PhpError, PhpStr, Zval};
+
+enum Native {
+    Fmt(NumFmt),
+    Coll(Coll),
+}
+
+thread_local! {
+    static TABLE: RefCell<HashMap<i64, Native>> = RefCell::new(HashMap::new());
+    static NEXT: Cell<i64> = const { Cell::new(1) };
+    static STATUS: Cell<UErrorCode> = const { Cell::new(0) };
+    static POS: Cell<i64> = const { Cell::new(0) };
+    static LAST_STR: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    /// The global intl error (`intl_get_error_code/message`): code + custom text.
+    static ERROR: RefCell<(i64, Vec<u8>)> = const { RefCell::new((0, Vec::new())) };
+}
+
+fn arg_bytes(args: &[Zval], ctx: &mut Ctx, i: usize) -> Vec<u8> {
+    args.get(i).map(|v| convert::to_zstr(v, ctx.diags).as_bytes().to_vec()).unwrap_or_default()
+}
+fn arg_long(args: &[Zval], ctx: &mut Ctx, i: usize) -> i64 {
+    args.get(i).map(|v| convert::to_long_cast(v, ctx.diags)).unwrap_or(0)
+}
+fn str_z(b: Vec<u8>) -> Zval {
+    Zval::Str(PhpStr::new(b))
+}
+fn set_status(st: UErrorCode) {
+    STATUS.with(|s| s.set(st));
+}
+/// `Ok(v)` → v with status 0; `Err(st)` → false with status st.
+fn ok_or_false(r: Result<Zval, UErrorCode>) -> Zval {
+    match r {
+        Ok(v) => {
+            set_status(0);
+            v
+        }
+        Err(st) => {
+            set_status(st);
+            Zval::Bool(false)
+        }
+    }
+}
+fn insert(n: Native) -> i64 {
+    let h = NEXT.with(|c| {
+        let h = c.get();
+        c.set(h + 1);
+        h
+    });
+    TABLE.with(|t| t.borrow_mut().insert(h, n));
+    h
+}
+fn with_fmt<R>(h: i64, f: impl FnOnce(&mut NumFmt) -> Result<R, UErrorCode>) -> Result<R, UErrorCode> {
+    TABLE.with(|t| match t.borrow_mut().get_mut(&h) {
+        Some(Native::Fmt(n)) => f(n),
+        _ => Err(icuio::U_ILLEGAL_ARGUMENT_ERROR),
+    })
+}
+fn with_coll<R>(h: i64, f: impl FnOnce(&mut Coll) -> Result<R, UErrorCode>) -> Result<R, UErrorCode> {
+    TABLE.with(|t| match t.borrow_mut().get_mut(&h) {
+        Some(Native::Coll(n)) => f(n),
+        _ => Err(icuio::U_ILLEGAL_ARGUMENT_ERROR),
+    })
+}
+fn u16_arg(args: &[Zval], ctx: &mut Ctx, i: usize) -> Result<Vec<u16>, UErrorCode> {
+    icuio::to_u16(&arg_bytes(args, ctx, i))
+}
+
+// ------------------------------ errors ------------------------------
+
+/// `__intl_err(int $code, string $msg)`: set the global error ("" = none).
+pub fn intl_err_set(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let code = arg_long(args, ctx, 0);
+    let msg = arg_bytes(args, ctx, 1);
+    ERROR.with(|e| *e.borrow_mut() = (code, msg));
+    Ok(Zval::Null)
+}
+pub fn intl_status(_: &[Zval], _: &mut Ctx) -> Result<Zval, PhpError> {
+    Ok(Zval::Long(STATUS.with(|s| s.get()) as i64))
+}
+pub fn intl_pos(_: &[Zval], _: &mut Ctx) -> Result<Zval, PhpError> {
+    Ok(Zval::Long(POS.with(|s| s.get())))
+}
+pub fn intl_str(_: &[Zval], _: &mut Ctx) -> Result<Zval, PhpError> {
+    Ok(str_z(LAST_STR.with(|s| s.borrow().clone())))
+}
+/// `intl_get_error_code(): int`.
+pub fn intl_get_error_code(_: &[Zval], _: &mut Ctx) -> Result<Zval, PhpError> {
+    Ok(Zval::Long(ERROR.with(|e| e.borrow().0)))
+}
+/// `intl_get_error_message(): string` — "custom text: U_NAME", or just the
+/// name when no text was recorded (intl_errors_get_message).
+pub fn intl_get_error_message(_: &[Zval], _: &mut Ctx) -> Result<Zval, PhpError> {
+    let (code, msg) = ERROR.with(|e| e.borrow().clone());
+    let name = icuio::error_name(code as i32).into_bytes();
+    if msg.is_empty() {
+        return Ok(str_z(name));
+    }
+    let mut out = msg;
+    out.extend_from_slice(b": ");
+    out.extend_from_slice(&name);
+    Ok(str_z(out))
+}
+/// `intl_error_name(int $errorCode): string`.
+pub fn intl_error_name(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    Ok(str_z(icuio::error_name(arg_long(args, ctx, 0) as i32).into_bytes()))
+}
+/// `intl_is_failure(int $errorCode): bool` — `U_FAILURE`.
+pub fn intl_is_failure(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    Ok(Zval::Bool(arg_long(args, ctx, 0) > 0))
+}
+/// `__intl_free($h)`.
+pub fn intl_free(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let h = arg_long(args, ctx, 0);
+    Ok(Zval::Bool(TABLE.with(|t| t.borrow_mut().remove(&h)).is_some()))
+}
+
+// ------------------------------ locales ------------------------------
+
+/// `__intl_locale_default()`: ICU's default locale (the prelude consults the
+/// intl.default_locale INI first, like intl_locale_get_default).
+pub fn intl_locale_default(_: &[Zval], _: &mut Ctx) -> Result<Zval, PhpError> {
+    Ok(str_z(icuio::locale_default()))
+}
+fn part_of(n: i64) -> LocPart {
+    match n {
+        1 => LocPart::Language,
+        2 => LocPart::Script,
+        3 => LocPart::Country,
+        4 => LocPart::Variant,
+        _ => LocPart::Canonical,
+    }
+}
+/// `__intl_loc_part($locale, $part)`: 0 canonical, 1 language, 2 script,
+/// 3 region, 4 variant.
+pub fn intl_loc_part(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let l = arg_bytes(args, ctx, 0);
+    let p = part_of(arg_long(args, ctx, 1));
+    Ok(ok_or_false(icuio::locale_part(&l, p).map(str_z)))
+}
+/// `__intl_loc_iso3($locale)`: the ISO-639-2 language code, "" if none.
+pub fn intl_loc_iso3(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let l = arg_bytes(args, ctx, 0);
+    Ok(str_z(icuio::locale_iso3_language(&l)))
+}
+/// `__intl_loc_disp($locale, $inLocale, $part)` (0 = full display name).
+pub fn intl_loc_disp(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let l = arg_bytes(args, ctx, 0);
+    let d = arg_bytes(args, ctx, 1);
+    let p = part_of(arg_long(args, ctx, 2));
+    Ok(ok_or_false(icuio::locale_display(&l, &d, p).map(str_z)))
+}
+
+// --------------------------- number formats ---------------------------
+
+/// `__numfmt_open($locale, $style, ?$pattern)` → handle (0 on failure; the
+/// status, warnings included, via `__intl_status()`).
+pub fn numfmt_open(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let loc = arg_bytes(args, ctx, 0);
+    let style = arg_long(args, ctx, 1) as i32;
+    let pat = match args.get(2).map(|v| v.deref_clone()) {
+        Some(Zval::Null) | None => None,
+        Some(_) => match u16_arg(args, ctx, 2) {
+            Ok(p) => Some(p),
+            Err(st) => {
+                set_status(st);
+                return Ok(Zval::Long(0));
+            }
+        },
+    };
+    Ok(match NumFmt::open(style, pat.as_deref(), &loc) {
+        Ok((f, st)) => {
+            set_status(st);
+            Zval::Long(insert(Native::Fmt(f)))
+        }
+        Err(st) => {
+            set_status(st);
+            Zval::Long(0)
+        }
+    })
+}
+/// `__intl_clone($h)` → new handle for a duplicate of the native object.
+pub fn intl_clone(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let h = arg_long(args, ctx, 0);
+    let dup = TABLE.with(|t| match t.borrow().get(&h) {
+        Some(Native::Fmt(f)) => f.try_clone().map(Native::Fmt),
+        // Collator is uncloneable in PHP (the prelude never asks).
+        _ => Err(icuio::U_ILLEGAL_ARGUMENT_ERROR),
+    });
+    Ok(match dup {
+        Ok(n) => {
+            set_status(0);
+            Zval::Long(insert(n))
+        }
+        Err(st) => {
+            set_status(st);
+            Zval::Long(0)
+        }
+    })
+}
+/// `__numfmt_format($h, $kind, $value)`; kind 1 int32, 2 int64, 3 double.
+pub fn numfmt_format(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let h = arg_long(args, ctx, 0);
+    let n = match arg_long(args, ctx, 1) {
+        1 => NumArg::Int32(arg_long(args, ctx, 2) as i32),
+        2 => NumArg::Int64(arg_long(args, ctx, 2)),
+        _ => NumArg::Double(args.get(2).map(convert::to_double).unwrap_or(0.0)),
+    };
+    Ok(ok_or_false(with_fmt(h, |f| f.format(n)).map(str_z)))
+}
+/// `__numfmt_format_cur($h, $value, $currency)`.
+pub fn numfmt_format_cur(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let h = arg_long(args, ctx, 0);
+    let v = args.get(1).map(convert::to_double).unwrap_or(0.0);
+    let r = u16_arg(args, ctx, 2).and_then(|cur| with_fmt(h, |f| f.format_currency(v, &cur)));
+    Ok(ok_or_false(r.map(str_z)))
+}
+/// `__numfmt_parse($h, $kind, $text, $pos)`; kind 1 int32, 2 int64, else
+/// double. The end position is left for `__intl_pos()`.
+pub fn numfmt_parse(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let h = arg_long(args, ctx, 0);
+    let kind = arg_long(args, ctx, 1);
+    let mut pos = arg_long(args, ctx, 3) as i32;
+    let r = u16_arg(args, ctx, 2).and_then(|t| with_fmt(h, |f| f.parse(&t, kind, &mut pos)));
+    POS.with(|p| p.set(pos as i64));
+    Ok(ok_or_false(r.map(|v| match v {
+        NumArg::Int32(i) => Zval::Long(i as i64),
+        NumArg::Int64(i) => Zval::Long(i),
+        NumArg::Double(d) => Zval::Double(d),
+    })))
+}
+/// `__numfmt_parse_cur($h, $text, $pos)` → float|false; currency via `__intl_str()`.
+pub fn numfmt_parse_cur(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let h = arg_long(args, ctx, 0);
+    let mut pos = arg_long(args, ctx, 2) as i32;
+    let r = u16_arg(args, ctx, 1).and_then(|t| with_fmt(h, |f| f.parse_currency(&t, &mut pos)));
+    POS.with(|p| p.set(pos as i64));
+    Ok(ok_or_false(r.map(|(v, cur)| {
+        LAST_STR.with(|s| *s.borrow_mut() = cur);
+        Zval::Double(v)
+    })))
+}
+/// `__numfmt_attr($h, $attr, $double)` → int (float when `$double`).
+pub fn numfmt_attr(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let h = arg_long(args, ctx, 0);
+    let a = arg_long(args, ctx, 1) as i32;
+    let dbl = args.get(2).is_some_and(convert::is_true_silent);
+    Ok(ok_or_false(with_fmt(h, |f| {
+        Ok(if dbl { Zval::Double(f.double_attr(a)) } else { Zval::Long(f.attr(a) as i64) })
+    })))
+}
+/// `__numfmt_set_attr($h, $attr, int|float $v)`.
+pub fn numfmt_set_attr(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let h = arg_long(args, ctx, 0);
+    let a = arg_long(args, ctx, 1) as i32;
+    let v = args.get(2).map(|v| v.deref_clone()).unwrap_or(Zval::Long(0));
+    Ok(ok_or_false(with_fmt(h, |f| {
+        match v {
+            Zval::Double(d) => f.set_double_attr(a, d),
+            other => f.set_attr(a, convert::to_long_cast(&other, ctx.diags) as i32),
+        }
+        Ok(Zval::Bool(true))
+    })))
+}
+/// `__numfmt_text($h, $kind, $tag)`: kind 0 text attribute, 1 symbol, 2 pattern.
+pub fn numfmt_text(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let h = arg_long(args, ctx, 0);
+    let kind = arg_long(args, ctx, 1);
+    let tag = arg_long(args, ctx, 2) as i32;
+    Ok(ok_or_false(
+        with_fmt(h, |f| match kind {
+            0 => f.text_attr(tag),
+            1 => f.symbol(tag),
+            _ => f.pattern(),
+        })
+        .map(str_z),
+    ))
+}
+/// `__numfmt_set_text($h, $kind, $tag, $value)`: kinds as `__numfmt_text`.
+pub fn numfmt_set_text(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let h = arg_long(args, ctx, 0);
+    let kind = arg_long(args, ctx, 1);
+    let tag = arg_long(args, ctx, 2) as i32;
+    let r = u16_arg(args, ctx, 3).and_then(|v| {
+        with_fmt(h, |f| match kind {
+            0 => f.set_text_attr(tag, &v),
+            1 => f.set_symbol(tag, &v),
+            _ => f.set_pattern(&v),
+        })
+    });
+    Ok(ok_or_false(r.map(|_| Zval::Bool(true))))
+}
+/// `__intl_obj_locale($h, $type)` for either native kind.
+pub fn intl_obj_locale(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let h = arg_long(args, ctx, 0);
+    let ty = arg_long(args, ctx, 1) as i32;
+    let r = TABLE.with(|t| match t.borrow().get(&h) {
+        Some(Native::Fmt(f)) => f.locale(ty),
+        Some(Native::Coll(c)) => c.locale(ty),
+        None => Err(icuio::U_ILLEGAL_ARGUMENT_ERROR),
+    });
+    Ok(ok_or_false(r.map(str_z)))
+}
+
+// ------------------------------ collation ------------------------------
+
+/// `__coll_open($locale)` → handle (0 on failure).
+pub fn coll_open(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let loc = arg_bytes(args, ctx, 0);
+    Ok(match Coll::open(&loc) {
+        Ok((c, st)) => {
+            set_status(st);
+            Zval::Long(insert(Native::Coll(c)))
+        }
+        Err(st) => {
+            set_status(st);
+            Zval::Long(0)
+        }
+    })
+}
+/// `__coll_cmp($h, $a, $b)` → -1|0|1, false on a UTF-8 conversion failure
+/// (status says which: 1 = first argument, 2 = second, via `__intl_pos()`).
+pub fn coll_cmp(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let h = arg_long(args, ctx, 0);
+    let a = u16_arg(args, ctx, 1);
+    let b = u16_arg(args, ctx, 2);
+    let (a, b) = match (a, b) {
+        (Ok(a), Ok(b)) => (a, b),
+        (Err(st), _) | (_, Err(st)) => {
+            POS.with(|p| p.set(if args.get(1).is_some() && icuio::to_u16(&arg_bytes(args, ctx, 1)).is_err() { 1 } else { 2 }));
+            set_status(st);
+            return Ok(Zval::Bool(false));
+        }
+    };
+    Ok(ok_or_false(with_coll(h, |c| Ok(Zval::Long(c.compare(&a, &b) as i64)))))
+}
+/// `__coll_attr($h, $attr)`; attr -1 = strength.
+pub fn coll_attr(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let h = arg_long(args, ctx, 0);
+    let a = arg_long(args, ctx, 1) as i32;
+    Ok(ok_or_false(with_coll(h, |c| if a < 0 { Ok(c.strength()) } else { c.attr(a) }).map(|v| Zval::Long(v as i64))))
+}
+/// `__coll_set_attr($h, $attr, $value)`; attr -1 = strength.
+pub fn coll_set_attr(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let h = arg_long(args, ctx, 0);
+    let a = arg_long(args, ctx, 1) as i32;
+    let v = arg_long(args, ctx, 2) as i32;
+    let r = with_coll(h, |c| {
+        if a < 0 {
+            c.set_strength(v);
+            Ok(())
+        } else {
+            c.set_attr(a, v)
+        }
+    });
+    Ok(ok_or_false(r.map(|_| Zval::Bool(true))))
+}
+/// `__coll_sortkey($h, $s)` → binary sort key | false.
+pub fn coll_sortkey(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let h = arg_long(args, ctx, 0);
+    let r = u16_arg(args, ctx, 1).and_then(|s| with_coll(h, |c| Ok(c.sort_key(&s))));
+    Ok(ok_or_false(r.map(str_z)))
+}

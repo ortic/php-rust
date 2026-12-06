@@ -20,6 +20,7 @@ pub mod idmap;
 pub mod realpath_cache;
 pub mod tz;
 pub mod gdio;
+pub mod icuio;
 pub mod big5;
 pub mod fsown;
 pub mod html4;

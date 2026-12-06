@@ -1890,6 +1890,14 @@ impl<'m> super::Vm<'m> {
                         let caller = if self.frames.len() >= 2 { self.frames.len() - 2 } else { top };
                         let line = self.cur_line(caller);
                         let qualifier = if *exactly { "exactly" } else { "at least" };
+                        // A prelude callee is an internal function in PHP:
+                        // zend_wrong_parameters_count_error's wording.
+                        if self.frames[top].func.file.as_ref() == b"prelude" {
+                            let s = if *required == 1 { "" } else { "s" };
+                            return Err(PhpError::ArgumentCountError(format!(
+                                "{name}() expects {qualifier} {required} argument{s}, {argc} given"
+                            )));
+                        }
                         // …and the caller's FILE (an included unit's, not the main script's).
                         let msg = format!(
                             "Too few arguments to function {name}(), {argc} passed in {} on line {line} and {qualifier} {required} expected",
