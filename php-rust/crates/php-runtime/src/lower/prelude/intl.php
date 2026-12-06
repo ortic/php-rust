@@ -7,8 +7,8 @@
 // except getErrorCode/getErrorMessage, the object's; a failure sets both to
 // "<fn>(): <text>" + the ICU code. The `__*` helper methods take the calling
 // function's name so the procedural twins report under their own name.
-// Not modelled yet: IntlCalendar/IntlTimeZone
-// (and the IntlDateFormatter methods that return them), ResourceBundle.
+// Not modelled yet: IntlCalendar (and the IntlDateFormatter methods that
+// return it), ResourceBundle.
 
 class IntlException extends Exception {}
 
@@ -1674,16 +1674,34 @@ final class InternalIterator implements Iterator {
 }
 
 class IntlIterator implements Iterator {
+    protected $__list = null;
     protected $__bi = null;
     protected $__mode = 0;
     protected $__k = 0;
     protected $__l = 0;
     protected $__r = -1;
-    public function current(): mixed { return substr((string)$this->__bi->getText(), $this->__l, $this->__r - $this->__l); }
-    public function key(): mixed { return $this->__mode === 1 ? $this->__l : ($this->__mode === 2 ? $this->__r : $this->__k); }
-    public function next(): void { $this->__l = $this->__r; $this->__r = $this->__bi->next(); $this->__k++; }
-    public function valid(): bool { return $this->__r !== IntlBreakIterator::DONE; }
-    public function rewind(): void { $this->__l = $this->__bi->first(); $this->__r = $this->__bi->next(); $this->__k = 0; }
+    // A plain list (IntlTimeZone enumerations) or a break iterator's parts.
+    public static function __list($items) { $it = new IntlIterator(); $it->__list = $items; return $it; }
+    public function current(): mixed {
+        if ($this->__list !== null) { return $this->__list[$this->__k] ?? null; }
+        return substr((string)$this->__bi->getText(), $this->__l, $this->__r - $this->__l);
+    }
+    public function key(): mixed {
+        if ($this->__list !== null) { return $this->__k; }
+        return $this->__mode === 1 ? $this->__l : ($this->__mode === 2 ? $this->__r : $this->__k);
+    }
+    public function next(): void {
+        if ($this->__list !== null) { $this->__k++; return; }
+        $this->__l = $this->__r; $this->__r = $this->__bi->next(); $this->__k++;
+    }
+    public function valid(): bool {
+        if ($this->__list !== null) { return $this->__k < count($this->__list); }
+        return $this->__r !== IntlBreakIterator::DONE;
+    }
+    public function rewind(): void {
+        $this->__k = 0;
+        if ($this->__list === null) { $this->__l = $this->__bi->first(); $this->__r = $this->__bi->next(); }
+    }
 }
 
 class IntlPartsIterator extends IntlIterator {
@@ -1692,3 +1710,191 @@ class IntlPartsIterator extends IntlIterator {
     public function getBreakIterator(): IntlBreakIterator { return $this->__bi; }
     public function getRuleStatus(): int { return $this->__bi->getRuleStatus(); }
 }
+
+// IntlTimeZone: ICU's TimeZone is rebuilt from the ID on each call (C++ shim
+// behind __tz), so the object holds only its ID — which is also what PHP's
+// == compares (same ID, same rules).
+class IntlTimeZone {
+    const DISPLAY_SHORT = 1; const DISPLAY_LONG = 2; const DISPLAY_SHORT_GENERIC = 3; const DISPLAY_LONG_GENERIC = 4;
+    const DISPLAY_SHORT_GMT = 5; const DISPLAY_LONG_GMT = 6; const DISPLAY_SHORT_COMMONLY_USED = 7;
+    const DISPLAY_GENERIC_LOCATION = 8;
+    const TYPE_ANY = 0; const TYPE_CANONICAL = 1; const TYPE_CANONICAL_LOCATION = 2;
+
+    private $__id = '';
+    private $__ec = 0;
+    private $__em = '';
+
+    private function __construct() {}
+    public static function __wrap($id) { $z = new IntlTimeZone(); $z->__id = __tz(0, $id, 0, false)[0]; return $z; }
+    public function __debugInfo() {
+        $i = __tz(0, $this->__id, microtime(true) * 1000, false);
+        return ['valid' => true, 'id' => $this->__id, 'rawOffset' => $i[1], 'currentOffset' => $i[4] + $i[5]];
+    }
+    public function __reset() { $this->__ec = 0; $this->__em = ''; __intl_err(0, ''); }
+    public function __fail($fn, $msg, $code) {
+        $this->__ec = $code; $this->__em = $fn . '(): ' . $msg;
+        __intl_err($code, $this->__em);
+        return false;
+    }
+    public static function __err($fn, $msg, $code = U_ILLEGAL_ARGUMENT_ERROR) {
+        __intl_err($code, $fn . '(): ' . $msg);
+        return false;
+    }
+
+    public static function createTimeZone(string $timezoneId): ?IntlTimeZone { return self::__create('IntlTimeZone::createTimeZone', $timezoneId); }
+    public static function __create($fn, $id) {
+        __intl_err(0, '');
+        if (!mb_check_encoding($id, 'UTF-8')) { self::__err($fn, 'could not convert time zone id to UTF-16', U_INVALID_CHAR_FOUND); return null; }
+        return self::__wrap($id);
+    }
+    public static function createDefault(): IntlTimeZone { __intl_err(0, ''); return self::__wrap(__tz(5, '')); }
+    public static function getGMT(): IntlTimeZone { __intl_err(0, ''); return self::__wrap('GMT'); }
+    public static function getUnknown(): IntlTimeZone { __intl_err(0, ''); return self::__wrap('Etc/Unknown'); }
+    public static function fromDateTimeZone(DateTimeZone $timezone): ?IntlTimeZone { return self::__fromDTZ('IntlTimeZone::fromDateTimeZone', $timezone); }
+    public static function __fromDTZ($fn, $dtz) {
+        __intl_err(0, '');
+        $id = $dtz->getName();
+        if ($id !== '' && ($id[0] === '+' || $id[0] === '-')) { $id = 'GMT' . $id; }
+        elseif (!__datefmt_tz_ok($id)) {
+            self::__err($fn, "time zone id '" . $id . "' extracted from ext/date DateTimeZone not recognized");
+            return null;
+        }
+        return self::__wrap($id);
+    }
+    public static function createEnumeration($countryOrRawOffset = null): IntlIterator|false {
+        __intl_err(0, '');
+        $a = $countryOrRawOffset;
+        if ($a === null) { $r = __tz(4, 0, null, null, 0); }
+        elseif (is_int($a) || is_float($a)) { $r = __tz(4, 2, null, (int)$a, 0); }
+        else { $r = __tz(4, 1, (string)$a, null, 0); }
+        return $r === false ? self::__err('IntlTimeZone::createEnumeration', 'error obtaining enumeration') : IntlIterator::__list($r);
+    }
+    public static function createTimeZoneIDEnumeration(int $type, ?string $region = null, ?int $rawOffset = null): IntlIterator|false {
+        __intl_err(0, '');
+        if ($type < 0 || $type > 2) {
+            throw new ValueError('IntlTimeZone::createTimeZoneIDEnumeration(): Argument #1 ($type) must be one of IntlTimeZone::TYPE_ANY, IntlTimeZone::TYPE_CANONICAL, or IntlTimeZone::TYPE_CANONICAL_LOCATION');
+        }
+        $r = __tz(4, 3, $region, $rawOffset, $type);
+        return $r === false ? self::__err('IntlTimeZone::createTimeZoneIDEnumeration', 'error obtaining enumeration') : IntlIterator::__list($r);
+    }
+    public static function countEquivalentIDs(string $timezoneId): int|false {
+        __intl_err(0, '');
+        $r = __tz(3, $timezoneId, 7, 0, null);
+        return $r === false ? self::__err('IntlTimeZone::countEquivalentIDs', 'could not convert time zone id to UTF-16', U_INVALID_CHAR_FOUND) : $r[1];
+    }
+    // op: shim string lookup; $msg on ICU failure.
+    public static function __str($fn, $op, $id, $n, $region, $msg) {
+        __intl_err(0, '');
+        if (!mb_check_encoding($id, 'UTF-8')) { return self::__err($fn, 'could not convert time zone id to UTF-16', U_INVALID_CHAR_FOUND); }
+        $r = __tz(3, $id, $op, $n, $region);
+        if ($r === false) { return self::__err($fn, $msg, __intl_status()); }
+        return $r;
+    }
+    public static function getEquivalentID(string $timezoneId, int $offset): string|false {
+        $r = self::__str('IntlTimeZone::getEquivalentID', 0, $timezoneId, $offset, null, 'error obtaining equivalent ID');
+        return $r === false ? false : $r[0];
+    }
+    public static function getCanonicalID(string $timezoneId, &$isSystemId = null): string|false {
+        $r = self::__str('IntlTimeZone::getCanonicalID', 1, $timezoneId, 0, null, 'error obtaining canonical ID');
+        if ($r === false) { return false; }
+        if (func_num_args() > 1) { $isSystemId = $r[1] === 1; }
+        return $r[0];
+    }
+    public static function getRegion(string $timezoneId): string|false {
+        $r = self::__str('IntlTimeZone::getRegion', 2, $timezoneId, 0, null, 'error obtaining region');
+        if ($r === false) { return false; }
+        // ext/intl's char[3] buffer: a 3-letter region leaves ICU's warning.
+        if (strlen($r[0]) === 3) { __intl_err(-124, ''); }
+        return $r[0];
+    }
+    public static function getIanaID(string $timezoneId): string|false {
+        $r = self::__str('IntlTimeZone::getIanaID', 3, $timezoneId, 0, null, 'error obtaining IANA ID');
+        return ($r === false || $r[0] === '') ? ($r === false ? false : self::__err('IntlTimeZone::getIanaID', 'error obtaining IANA ID')) : $r[0];
+    }
+    public static function getWindowsID(string $timezoneId): string|false {
+        $r = self::__str('IntlTimeZone::getWindowsID', 4, $timezoneId, 0, null, 'unable to get windows timezone');
+        if ($r === false) { return false; }
+        return $r[0] === '' ? self::__err('IntlTimeZone::getWindowsID', 'unknown system timezone') : $r[0];
+    }
+    public static function getIDForWindowsID(string $timezoneId, ?string $region = null): string|false {
+        $r = self::__str('IntlTimeZone::getIDForWindowsID', 5, $timezoneId, 0, $region, 'unable to get windows timezone');
+        if ($r === false) { return false; }
+        return $r[0] === '' ? self::__err('IntlTimeZone::getIDForWindowsID', 'unknown windows timezone') : $r[0];
+    }
+    public static function getTZDataVersion(): string|false {
+        __intl_err(0, '');
+        $r = __tz(3, '', 6, 0, null);
+        return $r === false ? false : $r[0];
+    }
+
+    public function getID(): string|false { $this->__reset(); return $this->__id; }
+    public function getRawOffset(): int { $this->__reset(); return __tz(0, $this->__id, 0, false)[1]; }
+    public function getDSTSavings(): int { $this->__reset(); return __tz(0, $this->__id, 0, false)[2]; }
+    public function useDaylightTime(): bool { $this->__reset(); return __tz(0, $this->__id, 0, false)[3] === 1; }
+    public function getOffset(float $timestamp, bool $local, &$rawOffset, &$dstOffset): bool {
+        $this->__reset();
+        $i = __tz(0, $this->__id, $timestamp, $local);
+        if ($i[6] === 1) { return $this->__fail('IntlTimeZone::getOffset', 'error obtaining offset', U_ILLEGAL_ARGUMENT_ERROR); }
+        $rawOffset = $i[4];
+        $dstOffset = $i[5];
+        return true;
+    }
+    public function hasSameRules(IntlTimeZone $other): bool { $this->__reset(); return __tz(2, $this->__id, $other->__id); }
+    public function getDisplayName(bool $dst = false, int $style = self::DISPLAY_LONG, ?string $locale = null): string|false {
+        $this->__reset();
+        if ($style < 1 || $style > 8) { return $this->__fail('IntlTimeZone::getDisplayName', 'wrong display type', U_ILLEGAL_ARGUMENT_ERROR); }
+        $r = __tz(1, $this->__id, $dst, $style, ($locale === null || $locale === '') ? Locale::__default() : $locale);
+        return $r === false ? $this->__fail('IntlTimeZone::getDisplayName', 'error obtaining display name', __intl_status()) : $r;
+    }
+    public function toDateTimeZone(): DateTimeZone|false {
+        $this->__reset();
+        $id = $this->__id;
+        if (strncmp($id, 'GMT+', 4) === 0 || strncmp($id, 'GMT-', 4) === 0) { $id = substr($id, 3); }
+        try {
+            return new DateTimeZone($id);
+        } catch (Exception $e) {
+            throw new IntlException('DateTimeZone constructor threw exception', 0, $e);
+        }
+    }
+    public function getErrorCode(): int|false { __intl_err(0, ''); return $this->__ec; }
+    public function getErrorMessage(): string|false {
+        __intl_err(0, '');
+        return $this->__em === '' ? intl_error_name($this->__ec) : $this->__em . ': ' . intl_error_name($this->__ec);
+    }
+}
+
+function intltz_create_time_zone(string $timezoneId): ?IntlTimeZone { return IntlTimeZone::__create('intltz_create_time_zone', $timezoneId); }
+function intltz_create_default(): IntlTimeZone { return IntlTimeZone::createDefault(); }
+function intltz_get_gmt(): IntlTimeZone { return IntlTimeZone::getGMT(); }
+function intltz_get_unknown(): IntlTimeZone { return IntlTimeZone::getUnknown(); }
+function intltz_from_date_time_zone(DateTimeZone $timezone): ?IntlTimeZone { return IntlTimeZone::__fromDTZ('intltz_from_date_time_zone', $timezone); }
+function intltz_create_enumeration($countryOrRawOffset = null): IntlIterator|false { return IntlTimeZone::createEnumeration($countryOrRawOffset); }
+function intltz_create_time_zone_id_enumeration(int $type, ?string $region = null, ?int $rawOffset = null): IntlIterator|false {
+    return IntlTimeZone::createTimeZoneIDEnumeration($type, $region, $rawOffset);
+}
+function intltz_count_equivalent_ids(string $timezoneId): int|false { return IntlTimeZone::countEquivalentIDs($timezoneId); }
+function intltz_get_equivalent_id(string $timezoneId, int $offset): string|false { return IntlTimeZone::getEquivalentID($timezoneId, $offset); }
+function intltz_get_canonical_id(string $timezoneId, &$isSystemId = null): string|false {
+    $r = IntlTimeZone::getCanonicalID($timezoneId, $s);
+    if (func_num_args() > 1 && $r !== false) { $isSystemId = $s; }
+    return $r;
+}
+function intltz_get_region(string $timezoneId): string|false { return IntlTimeZone::getRegion($timezoneId); }
+function intltz_get_iana_id(string $timezoneId): string|false { return IntlTimeZone::getIanaID($timezoneId); }
+function intltz_get_windows_id(string $timezoneId): string|false { return IntlTimeZone::getWindowsID($timezoneId); }
+function intltz_get_id_for_windows_id(string $timezoneId, ?string $region = null): string|false { return IntlTimeZone::getIDForWindowsID($timezoneId, $region); }
+function intltz_get_tz_data_version(): string|false { return IntlTimeZone::getTZDataVersion(); }
+function intltz_get_id(IntlTimeZone $timezone): string|false { return $timezone->getID(); }
+function intltz_get_raw_offset(IntlTimeZone $timezone): int { return $timezone->getRawOffset(); }
+function intltz_get_dst_savings(IntlTimeZone $timezone): int { return $timezone->getDSTSavings(); }
+function intltz_use_daylight_time(IntlTimeZone $timezone): bool { return $timezone->useDaylightTime(); }
+function intltz_get_offset(IntlTimeZone $timezone, float $timestamp, bool $local, &$rawOffset, &$dstOffset): bool {
+    return $timezone->getOffset($timestamp, $local, $rawOffset, $dstOffset);
+}
+function intltz_has_same_rules(IntlTimeZone $timezone, IntlTimeZone $other): bool { return $timezone->hasSameRules($other); }
+function intltz_get_display_name(IntlTimeZone $timezone, bool $dst = false, int $style = IntlTimeZone::DISPLAY_LONG, ?string $locale = null): string|false {
+    return $timezone->getDisplayName($dst, $style, $locale);
+}
+function intltz_to_date_time_zone(IntlTimeZone $timezone): DateTimeZone|false { return $timezone->toDateTimeZone(); }
+function intltz_get_error_code(IntlTimeZone $timezone): int|false { return $timezone->getErrorCode(); }
+function intltz_get_error_message(IntlTimeZone $timezone): string|false { return $timezone->getErrorMessage(); }

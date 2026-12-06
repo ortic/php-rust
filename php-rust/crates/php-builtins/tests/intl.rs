@@ -756,3 +756,195 @@ object(IntlRuleBasedBreakIterator)#4 (3) {
 }
 "##);
 }
+
+#[test]
+fn intl_time_zone() {
+    let out = run(r##"
+date_default_timezone_set('Europe/Zurich');
+$z = IntlTimeZone::createTimeZone('America/New_York');
+var_dump($z->getID(), $z->getRawOffset(), $z->getDSTSavings(), $z->useDaylightTime(), $z->getDisplayName(), $z->getDisplayName(true, IntlTimeZone::DISPLAY_SHORT, 'de'), $z->getDisplayName(false, IntlTimeZone::DISPLAY_LONG_GMT, 'fr'));
+var_dump($z->getOffset(1700000000000.0, false, $raw, $dst), $raw, $dst, $z->getOffset(1690000000000.0, true, $raw, $dst), $raw, $dst);
+var_dump(IntlTimeZone::createTimeZone('Nope/Zone')->getID(), IntlTimeZone::getGMT()->getID(), IntlTimeZone::getUnknown()->getID());
+var_dump(IntlTimeZone::countEquivalentIDs('Europe/Zurich'), IntlTimeZone::getEquivalentID('Europe/Zurich', 0), IntlTimeZone::getCanonicalID('Asia/Calcutta', $sys), $sys, IntlTimeZone::getCanonicalID('GMT+05:30', $sys), $sys, IntlTimeZone::getCanonicalID('Nope'), intl_get_error_message());
+var_dump(IntlTimeZone::getRegion('Europe/Zurich'), IntlTimeZone::getRegion('Nope'), IntlTimeZone::getIanaID('Asia/Calcutta'), IntlTimeZone::getWindowsID('Europe/Zurich'), IntlTimeZone::getIDForWindowsID('W. Europe Standard Time'), IntlTimeZone::getIDForWindowsID('W. Europe Standard Time', 'CH'), IntlTimeZone::getWindowsID('Nope'), intl_get_error_message());
+var_dump(IntlTimeZone::getTZDataVersion() !== '', $z->hasSameRules(IntlTimeZone::createTimeZone('US/Eastern')), $z->hasSameRules(IntlTimeZone::getGMT()));
+$e = IntlTimeZone::createEnumeration('CH'); var_dump(get_class($e), iterator_to_array($e));
+var_dump(count(iterator_to_array(IntlTimeZone::createEnumeration())) > 400, iterator_to_array(IntlTimeZone::createEnumeration(19800000)), iterator_to_array(IntlTimeZone::createTimeZoneIDEnumeration(IntlTimeZone::TYPE_CANONICAL_LOCATION, 'LI')), iterator_to_array(IntlTimeZone::createTimeZoneIDEnumeration(IntlTimeZone::TYPE_CANONICAL, null, 20700000)));
+var_dump($z->toDateTimeZone()->getName(), IntlTimeZone::createTimeZone('GMT+05:30')->toDateTimeZone()->getName(), IntlTimeZone::fromDateTimeZone(new DateTimeZone('+02:00'))->getID(), IntlTimeZone::fromDateTimeZone(new DateTimeZone('Asia/Tokyo'))->getID());
+var_dump(intltz_get_raw_offset($z), intltz_get_id(intltz_create_time_zone('UTC')), $z->getErrorCode(), $z->getErrorMessage());
+try { new IntlTimeZone(); } catch (Throwable $x) { echo get_class($x), ': ', $x->getMessage(), "\n"; }
+var_dump($z->getDisplayName(false, 99), intl_get_error_message());
+try { IntlTimeZone::getUnknown()->toDateTimeZone(); } catch (Throwable $x) { echo get_class($x), ": ", $x->getMessage(), " <- ", get_class($x->getPrevious()), "\n"; }
+$c = clone $z; var_dump($c->getID(), $c == $z, IntlTimeZone::createTimeZone('UTC') == IntlTimeZone::getGMT(), IntlTimeZone::createTimeZone('Etc/UTC') == IntlTimeZone::createTimeZone('Etc/UTC'));
+print_r(IntlTimeZone::createTimeZone("Asia/Tokyo")); echo "\n"; var_dump((array)$z);
+$z = IntlTimeZone::createTimeZone('America/New_York'); $c = clone $z; var_dump($c == $z, IntlTimeZone::createTimeZone('UTC') == IntlTimeZone::createTimeZone('UTC'));
+$n = new NumberFormatter('en', 1); $m = clone $n; var_dump($n == $m);
+var_dump(new NumberFormatter("en", 1) == new NumberFormatter("de", 2), IntlTimeZone::createTimeZone("UTC") <=> IntlTimeZone::getGMT());
+"##);
+    assert_eq!(out, r##"string(16) "America/New_York"
+int(-18000000)
+int(3600000)
+bool(true)
+string(21) "Eastern Standard Time"
+string(5) "GMT-4"
+string(11) "UTC−05:00"
+bool(true)
+int(-18000000)
+int(0)
+bool(true)
+int(-18000000)
+int(3600000)
+string(11) "Etc/Unknown"
+string(3) "GMT"
+string(11) "Etc/Unknown"
+int(3)
+string(15) "Europe/Busingen"
+string(13) "Asia/Calcutta"
+bool(true)
+string(9) "GMT+05:30"
+bool(false)
+bool(false)
+string(86) "IntlTimeZone::getCanonicalID(): error obtaining canonical ID: U_ILLEGAL_ARGUMENT_ERROR"
+string(2) "CH"
+bool(false)
+string(12) "Asia/Kolkata"
+string(23) "W. Europe Standard Time"
+string(13) "Europe/Berlin"
+string(13) "Europe/Zurich"
+bool(false)
+string(79) "IntlTimeZone::getWindowsID(): unknown system timezone: U_ILLEGAL_ARGUMENT_ERROR"
+bool(true)
+bool(true)
+bool(false)
+string(12) "IntlIterator"
+array(1) {
+  [0]=>
+  string(13) "Europe/Zurich"
+}
+bool(true)
+array(4) {
+  [0]=>
+  string(13) "Asia/Calcutta"
+  [1]=>
+  string(12) "Asia/Colombo"
+  [2]=>
+  string(12) "Asia/Kolkata"
+  [3]=>
+  string(3) "IST"
+}
+array(1) {
+  [0]=>
+  string(12) "Europe/Vaduz"
+}
+array(1) {
+  [0]=>
+  string(13) "Asia/Katmandu"
+}
+string(16) "America/New_York"
+string(6) "+05:30"
+string(9) "GMT+02:00"
+string(10) "Asia/Tokyo"
+int(-18000000)
+string(3) "UTC"
+int(0)
+string(12) "U_ZERO_ERROR"
+Error: Call to private IntlTimeZone::__construct() from global scope
+bool(false)
+string(76) "IntlTimeZone::getDisplayName(): wrong display type: U_ILLEGAL_ARGUMENT_ERROR"
+IntlException: DateTimeZone constructor threw exception <- DateInvalidTimeZoneException
+string(16) "America/New_York"
+bool(true)
+bool(false)
+bool(true)
+IntlTimeZone Object
+(
+    [valid] => 1
+    [id] => Asia/Tokyo
+    [rawOffset] => 32400000
+    [currentOffset] => 32400000
+)
+
+array(0) {
+}
+bool(true)
+bool(true)
+bool(true)
+bool(true)
+int(1)
+"##);
+}
+
+#[test]
+fn print_r_debug_info() {
+    let out = run(r##"
+date_default_timezone_set('UTC');
+class U { private $a = 1; protected $b = 2; public $c = 3; public function __debugInfo() { return ['x' => $this->a, "\0U\0p" => 5, "\0*\0q" => [1, 2], 7 => null]; } }
+class V { private $a = 1; protected $b = [2]; public $c; }
+print_r(new U); print_r(new V); print_r([new U, 'k' => new V]);
+
+echo print_r(new U, true), "\n";
+"##);
+    assert_eq!(out, r##"U Object
+(
+    [x] => 1
+    [p:U:private] => 5
+    [q:protected] => Array
+        (
+            [0] => 1
+            [1] => 2
+        )
+
+    [7] => 
+)
+V Object
+(
+    [a:V:private] => 1
+    [b:protected] => Array
+        (
+            [0] => 2
+        )
+
+    [c] => 
+)
+Array
+(
+    [0] => U Object
+        (
+            [x] => 1
+            [p:U:private] => 5
+            [q:protected] => Array
+                (
+                    [0] => 1
+                    [1] => 2
+                )
+
+            [7] => 
+        )
+
+    [k] => V Object
+        (
+            [a:V:private] => 1
+            [b:protected] => Array
+                (
+                    [0] => 2
+                )
+
+            [c] => 
+        )
+
+)
+U Object
+(
+    [x] => 1
+    [p:U:private] => 5
+    [q:protected] => Array
+        (
+            [0] => 1
+            [1] => 2
+        )
+
+    [7] => 
+)
+
+"##);
+}

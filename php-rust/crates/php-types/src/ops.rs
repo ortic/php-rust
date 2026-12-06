@@ -594,6 +594,11 @@ fn compare_r(a: &Zval, b: &Zval) -> Result<i32, NestingTooDeep> {
                         std::cmp::Ordering::Greater => 1,
                     });
                 }
+                if l.borrow().class_id == r.borrow().class_id {
+                    if let Some(eq) = opaque_eq(&l.borrow(), &r.borrow()) {
+                        return Ok(if eq { 0 } else { 1 });
+                    }
+                }
                 // Zend protects the LEFT object while its properties are
                 // walked (after the class check, before the counts); meeting
                 // it again is the cycle of §3.34 (bug63882). The guard lives
@@ -1041,6 +1046,9 @@ fn loose_eq_r(a: &Zval, b: &Zval) -> Result<bool, NestingTooDeep> {
             if lb.class_id != rb.class_id {
                 return Ok(false);
             }
+            if let Some(eq) = opaque_eq(&lb, &rb) {
+                return Ok(eq);
+            }
             // Zend protects the LEFT object while its properties are walked;
             // meeting it again is the cycle of §3.34 (bug63882).
             let _guard = cmp_protect(l)?;
@@ -1427,4 +1435,24 @@ mod tests {
         increment(&mut e, &mut d()).unwrap();
         assert_eq!(as_str(&e), "1");
     }
+}
+
+/// Same-class `==` of the opaque handle classes: PHP compares their (empty)
+/// property tables, so phpr's hidden handle props must not decide —
+/// except ext/intl's IntlTimeZone, whose compare handler checks the zone
+/// (the prelude keeps only its ID).
+fn opaque_eq(l: &crate::Object, r: &crate::Object) -> Option<bool> {
+    let name = l.class_name.as_bytes();
+    if !crate::is_opaque_handle_class(name) {
+        return None;
+    }
+    if name.eq_ignore_ascii_case(b"intltimezone") {
+        let key = crate::mangle_prop_key(b"IntlTimeZone", b"__id");
+        let id = |o: &crate::Object| o.props.get(key.as_slice()).map(|v| v.deref_clone());
+        return Some(match (id(l), id(r)) {
+            (Some(crate::Zval::Str(a)), Some(crate::Zval::Str(b))) => a.as_bytes() == b.as_bytes(),
+            _ => false,
+        });
+    }
+    Some(true)
 }

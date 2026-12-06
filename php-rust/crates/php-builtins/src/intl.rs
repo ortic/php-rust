@@ -930,3 +930,66 @@ pub fn brk(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
         }
     }))
 }
+
+// ------------------------------ IntlTimeZone ------------------------------
+
+/// `__tz($op, $id, $a, $b, $c)`: 0 info($a date ms, $b local) → [id, raw,
+/// dstSavings, useDaylight, rawAt, dstAt, failed]; 1 display($a daylight,
+/// $b style, $c locale); 2 hasSameRules($a other id); 3 string lookup
+/// ($a op, $b n, $c region) → [string, flag, status] | false; 4 enumeration
+/// ($id kind, $a region|null, $b offset|null, $c type) → list | false;
+/// 5 ICU's default zone ID.
+/// ID conversion failures are false with U_INVALID_CHAR_FOUND.
+pub fn tz(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let op = arg_long(args, ctx, 0);
+    if op == 5 {
+        return Ok(ok_or_false(icuio::tz_default().map(str_z)));
+    }
+    if op == 4 {
+        let kind = arg_long(args, ctx, 1) as i32;
+        let region = match args.get(2).map(|v| v.deref_clone()) {
+            Some(Zval::Null) | None => None,
+            Some(_) => Some(arg_bytes(args, ctx, 2)),
+        };
+        let off = match args.get(3).map(|v| v.deref_clone()) {
+            Some(Zval::Null) | None => None,
+            Some(v) => Some(convert::to_long_cast(&v, ctx.diags) as i32),
+        };
+        let ty = arg_long(args, ctx, 4) as i32;
+        let r = icuio::tz_enum(kind, region.as_deref(), off.unwrap_or(0), ty, off.is_some());
+        return Ok(ok_or_false(r.map(|v| list(v.into_iter().map(str_z).collect()))));
+    }
+    let id = match u16_arg(args, ctx, 1) {
+        Ok(id) => id,
+        Err(st) => return Ok(ok_or_false(Err(st))),
+    };
+    let r = match op {
+        0 => {
+            let date = args.get(2).map(convert::to_double).unwrap_or(0.0);
+            let local = args.get(3).is_some_and(convert::is_true_silent);
+            icuio::tz_info(&id, date, local).map(|(i, name)| {
+                let mut v = vec![str_z(name)];
+                v.extend(i.iter().map(|&x| Zval::Long(x as i64)));
+                list(v)
+            })
+        }
+        1 => {
+            let dl = args.get(2).is_some_and(convert::is_true_silent);
+            let style = arg_long(args, ctx, 3) as i32;
+            let loc = arg_bytes(args, ctx, 4);
+            icuio::tz_display(&id, dl, style, &loc).map(str_z)
+        }
+        2 => u16_arg(args, ctx, 2).map(|o| Zval::Bool(icuio::tz_same(&id, &o))),
+        _ => {
+            let sub = arg_long(args, ctx, 2) as i32;
+            let n = arg_long(args, ctx, 3) as i32;
+            let region = match args.get(4).map(|v| v.deref_clone()) {
+                Some(Zval::Null) | None => Vec::new(),
+                Some(_) => arg_bytes(args, ctx, 4),
+            };
+            icuio::tz_str(sub, &id, n, &region)
+                .map(|(s, f, st)| list(vec![str_z(s), Zval::Long(f as i64), Zval::Long(st as i64)]))
+        }
+    };
+    Ok(ok_or_false(r))
+}

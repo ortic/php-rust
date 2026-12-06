@@ -11,6 +11,8 @@
 #include <unicode/messagepattern.h>
 #include <unicode/msgfmt.h>
 #include <unicode/rbbi.h>
+#include <unicode/strenum.h>
+#include <unicode/locid.h>
 #include <unicode/timezone.h>
 
 using namespace icu;
@@ -198,6 +200,108 @@ int32_t phpr_brk_rules(void *bi, UChar *out, int32_t cap, UErrorCode *st) {
         return 0;
     }
     return rb->getRules().extract(out, cap, *st);
+}
+
+// ---- IntlTimeZone: stateless helpers keyed by zone ID ----
+
+static int32_t put(const UnicodeString &s, UChar *out, int32_t cap, UErrorCode *st) {
+    return s.extract(out, cap, *st);
+}
+
+// info[0..6]: rawOffset, dstSavings, useDaylightTime, raw at date, dst at
+// date, getOffset failed (0/1). Returns the zone's own ID (Etc/Unknown for
+// an unknown one).
+int32_t phpr_tz_info(const UChar *id, int32_t len, double date, int32_t local, int32_t *info, UChar *out,
+                     int32_t cap, UErrorCode *st) {
+    std::unique_ptr<TimeZone> tz(TimeZone::createTimeZone(UnicodeString(id, len)));
+    info[0] = tz->getRawOffset();
+    info[1] = tz->getDSTSavings();
+    info[2] = tz->useDaylightTime() ? 1 : 0;
+    UErrorCode e = U_ZERO_ERROR;
+    int32_t raw = 0, dst = 0;
+    tz->getOffset(date, local != 0, raw, dst, e);
+    info[3] = raw;
+    info[4] = dst;
+    info[5] = U_FAILURE(e) ? 1 : 0;
+    UnicodeString r;
+    tz->getID(r);
+    return put(r, out, cap, st);
+}
+
+int32_t phpr_tz_display(const UChar *id, int32_t len, int32_t daylight, int32_t style, const char *loc, UChar *out,
+                        int32_t cap, UErrorCode *st) {
+    std::unique_ptr<TimeZone> tz(TimeZone::createTimeZone(UnicodeString(id, len)));
+    UnicodeString r;
+    tz->getDisplayName(daylight != 0, static_cast<TimeZone::EDisplayType>(style), Locale(loc), r);
+    return put(r, out, cap, st);
+}
+
+int32_t phpr_tz_same(const UChar *a, int32_t al, const UChar *b, int32_t bl) {
+    std::unique_ptr<TimeZone> x(TimeZone::createTimeZone(UnicodeString(a, al)));
+    std::unique_ptr<TimeZone> y(TimeZone::createTimeZone(UnicodeString(b, bl)));
+    return x->hasSameRules(*y) ? 1 : 0;
+}
+
+// op 0 getEquivalentID(n), 1 getCanonicalID (*flag = isSystemID), 2
+// getRegion (ASCII into out), 3 getIanaID, 4 getWindowsID, 5
+// getIDForWindowsID(region), 6 TZ data version, 7 countEquivalentIDs (in
+// *flag). Returns the length; *st carries ICU's status.
+int32_t phpr_tz_str(int32_t op, const UChar *id, int32_t len, int32_t n, const char *region, int32_t *flag,
+                    UChar *out, int32_t cap, UErrorCode *st) {
+    UnicodeString in(id, len), r;
+    switch (op) {
+    case 0: r = TimeZone::getEquivalentID(in, n); break;
+    case 1: {
+        UBool sys = false;
+        TimeZone::getCanonicalID(in, r, sys, *st);
+        *flag = sys ? 1 : 0;
+        break;
+    }
+    case 2: {
+        char buf[8] = {0};
+        int32_t l = TimeZone::getRegion(in, buf, 3, *st);
+        if (U_FAILURE(*st)) return 0;
+        r = UnicodeString(buf, l > 3 ? 3 : l, US_INV);
+        break;
+    }
+    case 3: TimeZone::getIanaID(in, r, *st); break;
+    case 4: TimeZone::getWindowsID(in, r, *st); break;
+    case 5: TimeZone::getIDForWindowsID(in, region, r, *st); break;
+    case 6: r = UnicodeString(TimeZone::getTZDataVersion(*st), -1, US_INV); break;
+    default: *flag = TimeZone::countEquivalentIDs(in); return 0;
+    }
+    if (U_FAILURE(*st)) return 0;
+    UErrorCode e = U_ZERO_ERROR;
+    return r.extract(out, cap, e);
+}
+
+// Enumerations, NUL-separated into out (-needed when too small). kind 0 all,
+// 1 country, 2 raw offset, 3 typed (type, optional region/offset).
+int32_t phpr_tz_enum(int32_t kind, const char *region, int32_t offset, int32_t type, int32_t has_offset, UChar *out,
+                     int32_t cap, UErrorCode *st) {
+    std::unique_ptr<StringEnumeration> en;
+    switch (kind) {
+    case 0: en.reset(TimeZone::createEnumeration(*st)); break;
+    case 1: en.reset(TimeZone::createEnumerationForRegion(region, *st)); break;
+    case 2: en.reset(TimeZone::createEnumerationForRawOffset(offset, *st)); break;
+    default: {
+        int32_t off = offset;
+        en.reset(TimeZone::createTimeZoneIDEnumeration(static_cast<USystemTimeZoneType>(type), region,
+                                                       has_offset ? &off : nullptr, *st));
+    }
+    }
+    if (U_FAILURE(*st) || !en) return 0;
+    int32_t pos = 0;
+    while (const UnicodeString *s = en->snext(*st)) {
+        if (U_FAILURE(*st)) return 0;
+        if (pos + s->length() + 1 <= cap) {
+            UErrorCode e = U_ZERO_ERROR;
+            s->extract(out + pos, cap - pos, e);
+            out[pos + s->length()] = 0;
+        }
+        pos += s->length() + 1;
+    }
+    return pos <= cap ? pos : -pos;
 }
 
 } // extern "C"

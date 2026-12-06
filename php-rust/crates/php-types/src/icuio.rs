@@ -116,6 +116,7 @@ icu_extern! {
     fn ucal_clear(c: *mut c_void);
     fn ucal_setDateTime(c: *mut c_void, y: i32, m: i32, d: i32, h: i32, mi: i32, s: i32, st: *mut UErrorCode);
     fn ucal_getMillis(c: *const c_void, st: *mut UErrorCode) -> f64;
+    fn ucal_getDefaultTimeZone(out: *mut u16, cap: i32, st: *mut UErrorCode) -> i32;
     fn ucal_getCanonicalTimeZoneID(id: *const u16, len: i32, out: *mut u16, cap: i32, sys: *mut bool, st: *mut UErrorCode) -> i32;
     fn u_isalnum(c: i32) -> i8;
     fn u_isalpha(c: i32) -> i8;
@@ -1118,6 +1119,11 @@ unsafe extern "C" {
     fn phpr_msg_parse_free(a: *mut PhprMsgArg, n: i32);
     fn phpr_msg_set_tz(m: *mut c_void, id: *const u16, len: i32);
     fn phpr_brk_rules(bi: *mut c_void, out: *mut u16, cap: i32, st: *mut UErrorCode) -> i32;
+    fn phpr_tz_info(id: *const u16, len: i32, date: f64, local: i32, info: *mut i32, out: *mut u16, cap: i32, st: *mut UErrorCode) -> i32;
+    fn phpr_tz_display(id: *const u16, len: i32, dl: i32, style: i32, loc: *const c_char, out: *mut u16, cap: i32, st: *mut UErrorCode) -> i32;
+    fn phpr_tz_same(a: *const u16, al: i32, b: *const u16, bl: i32) -> i32;
+    fn phpr_tz_str(op: i32, id: *const u16, len: i32, n: i32, region: *const c_char, flag: *mut i32, out: *mut u16, cap: i32, st: *mut UErrorCode) -> i32;
+    fn phpr_tz_enum(kind: i32, region: *const c_char, offset: i32, ty: i32, has_offset: i32, out: *mut u16, cap: i32, st: *mut UErrorCode) -> i32;
 }
 
 /// A MessageFormat argument or parse result (kinds of the C++ shim).
@@ -1355,5 +1361,69 @@ impl Drop for Brk {
     fn drop(&mut self) {
         // SAFETY: owned pointer from ubrk_open*, closed exactly once.
         unsafe { sys::ubrk_close(self.0) }
+    }
+}
+
+// ------------------------------ IntlTimeZone ------------------------------
+
+/// ICU's default zone (from TZ / the system), as IntlTimeZone::createDefault.
+pub fn tz_default() -> Result<Vec<u8>, UErrorCode> {
+    // SAFETY: sized buffer.
+    fill_u16(|out, cap, st| unsafe { sys::ucal_getDefaultTimeZone(out, cap, st) }).map(|u| from_u16(&u))
+}
+
+/// `[rawOffset, dstSavings, useDaylightTime, raw, dst, getOffset failed]`
+/// at `date` plus the zone's own ID.
+pub fn tz_info(id: &[u16], date: f64, local: bool) -> Result<([i32; 6], Vec<u8>), UErrorCode> {
+    let mut info = [0i32; 6];
+    // SAFETY: valid slices; the shim writes 6 ints and a sized ID buffer.
+    let r = fill_u16(|out, cap, st| unsafe { phpr_tz_info(id.as_ptr(), id.len() as i32, date, local as i32, info.as_mut_ptr(), out, cap, st) })?;
+    Ok((info, from_u16(&r)))
+}
+pub fn tz_display(id: &[u16], daylight: bool, style: i32, locale: &[u8]) -> Result<Vec<u8>, UErrorCode> {
+    let l = cstr(locale);
+    // SAFETY: valid inputs, sized buffer.
+    fill_u16(|out, cap, st| unsafe { phpr_tz_display(id.as_ptr(), id.len() as i32, daylight as i32, style, l.as_ptr(), out, cap, st) })
+        .map(|u| from_u16(&u))
+}
+pub fn tz_same(a: &[u16], b: &[u16]) -> bool {
+    // SAFETY: valid slices.
+    unsafe { phpr_tz_same(a.as_ptr(), a.len() as i32, b.as_ptr(), b.len() as i32) != 0 }
+}
+/// The static string lookups (ops of `phpr_tz_str`) → (string, flag).
+pub fn tz_str(op: i32, id: &[u16], n: i32, region: &[u8]) -> Result<(Vec<u8>, i32, UErrorCode), UErrorCode> {
+    let r = cstr(region);
+    let mut flag = 0i32;
+    let mut buf = vec![0u16; 256];
+    let mut st = U_ZERO_ERROR;
+    // SAFETY: valid inputs; 256 UChars hold any zone ID / version.
+    let n = unsafe {
+        phpr_tz_str(op, id.as_ptr(), id.len() as i32, n, if region.is_empty() { std::ptr::null() } else { r.as_ptr() }, &mut flag, buf.as_mut_ptr(), 256, &mut st)
+    };
+    if st > 0 {
+        return Err(st);
+    }
+    buf.truncate(n.clamp(0, 256) as usize);
+    Ok((from_u16(&buf), flag, st))
+}
+/// Zone ID enumerations (kinds of `phpr_tz_enum`).
+pub fn tz_enum(kind: i32, region: Option<&[u8]>, offset: i32, ty: i32, has_offset: bool) -> Result<Vec<Vec<u8>>, UErrorCode> {
+    let r = region.map(cstr);
+    let rp = r.as_ref().map_or(std::ptr::null(), |c| c.as_ptr());
+    let mut cap = 16384usize;
+    loop {
+        let mut buf = vec![0u16; cap];
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: sized buffer; a negative result asks for more room.
+        let n = unsafe { phpr_tz_enum(kind, rp, offset, ty, has_offset as i32, buf.as_mut_ptr(), cap as i32, &mut st) };
+        if st > 0 {
+            return Err(st);
+        }
+        if n < 0 {
+            cap = (-n) as usize;
+            continue;
+        }
+        buf.truncate(n as usize);
+        return Ok(buf.split(|&u| u == 0).filter(|s| !s.is_empty()).map(from_u16).collect());
     }
 }
