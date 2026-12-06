@@ -117,6 +117,62 @@ icu_extern! {
     fn ucal_setDateTime(c: *mut c_void, y: i32, m: i32, d: i32, h: i32, mi: i32, s: i32, st: *mut UErrorCode);
     fn ucal_getMillis(c: *const c_void, st: *mut UErrorCode) -> f64;
     fn ucal_getCanonicalTimeZoneID(id: *const u16, len: i32, out: *mut u16, cap: i32, sys: *mut bool, st: *mut UErrorCode) -> i32;
+    fn u_isalnum(c: i32) -> i8;
+    fn u_isalpha(c: i32) -> i8;
+    fn u_isbase(c: i32) -> i8;
+    fn u_isblank(c: i32) -> i8;
+    fn u_iscntrl(c: i32) -> i8;
+    fn u_isdefined(c: i32) -> i8;
+    fn u_isdigit(c: i32) -> i8;
+    fn u_isgraph(c: i32) -> i8;
+    fn u_isIDIgnorable(c: i32) -> i8;
+    fn u_isIDPart(c: i32) -> i8;
+    fn u_isIDStart(c: i32) -> i8;
+    fn u_isISOControl(c: i32) -> i8;
+    fn u_isJavaIDPart(c: i32) -> i8;
+    fn u_isJavaIDStart(c: i32) -> i8;
+    fn u_isJavaSpaceChar(c: i32) -> i8;
+    fn u_islower(c: i32) -> i8;
+    fn u_isMirrored(c: i32) -> i8;
+    fn u_isprint(c: i32) -> i8;
+    fn u_ispunct(c: i32) -> i8;
+    fn u_isspace(c: i32) -> i8;
+    fn u_istitle(c: i32) -> i8;
+    fn u_isUAlphabetic(c: i32) -> i8;
+    fn u_isULowercase(c: i32) -> i8;
+    fn u_isupper(c: i32) -> i8;
+    fn u_isUUppercase(c: i32) -> i8;
+    fn u_isUWhiteSpace(c: i32) -> i8;
+    fn u_isWhitespace(c: i32) -> i8;
+    fn u_isxdigit(c: i32) -> i8;
+    fn u_hasBinaryProperty(c: i32, which: i32) -> i8;
+    fn u_charDigitValue(c: i32) -> i32;
+    fn u_charDirection(c: i32) -> i32;
+    fn u_charType(c: i32) -> i8;
+    fn ublock_getCode(c: i32) -> i32;
+    fn u_getCombiningClass(c: i32) -> u8;
+    fn u_getIntPropertyValue(c: i32, which: i32) -> i32;
+    fn u_digit(c: i32, radix: i8) -> i32;
+    fn u_tolower(c: i32) -> i32;
+    fn u_toupper(c: i32) -> i32;
+    fn u_totitle(c: i32) -> i32;
+    fn u_foldCase(c: i32, options: u32) -> i32;
+    fn u_charMirror(c: i32) -> i32;
+    fn u_getBidiPairedBracket(c: i32) -> i32;
+    fn u_charName(c: i32, choice: i32, out: *mut c_char, cap: i32, st: *mut UErrorCode) -> i32;
+    fn u_getFC_NFKC_Closure(c: i32, out: *mut u16, cap: i32, st: *mut UErrorCode) -> i32;
+    fn u_getNumericValue(c: i32) -> f64;
+    fn u_charAge(c: i32, out: *mut u8);
+    fn u_getUnicodeVersion(out: *mut u8);
+    fn u_charFromName(choice: i32, name: *const c_char, st: *mut UErrorCode) -> i32;
+    fn u_forDigit(digit: i32, radix: i8) -> i32;
+    fn u_getIntPropertyMaxValue(which: i32) -> i32;
+    fn u_getIntPropertyMinValue(which: i32) -> i32;
+    fn u_getPropertyEnum(alias: *const c_char) -> i32;
+    fn u_getPropertyName(prop: i32, choice: i32) -> *const c_char;
+    fn u_getPropertyValueEnum(prop: i32, alias: *const c_char) -> i32;
+    fn u_getPropertyValueName(prop: i32, value: i32, choice: i32) -> *const c_char;
+    fn u_enumCharTypes(cb: extern "C" fn(*const c_void, i32, i32, i32) -> i8, ctx: *const c_void);
     fn ucol_open(loc: *const c_char, st: *mut UErrorCode) -> *mut c_void;
     fn ucol_close(c: *mut c_void);
     fn ucol_strcoll(c: *const c_void, s: *const u16, sl: i32, t: *const u16, tl: i32) -> i32;
@@ -784,4 +840,146 @@ impl Drop for Coll {
         // SAFETY: owned pointer from ucol_open, closed exactly once.
         unsafe { sys::ucol_close(self.0) }
     }
+}
+
+// -------------------------------- IntlChar --------------------------------
+
+/// What an IntlChar operation on one code point yields.
+pub enum UcharOut {
+    Bool(bool),
+    Int(i64),
+    /// A code point (the caller mirrors the argument's int/string form).
+    Cp(i32),
+    Str(Vec<u8>),
+    Float(f64),
+    Version([u8; 4]),
+    /// The operation's "no result" (false in PHP).
+    Fail,
+}
+
+const UCHAR_IS: [unsafe extern "C" fn(i32) -> i8; 28] = [
+        sys::u_isalnum,
+        sys::u_isalpha,
+        sys::u_isbase,
+        sys::u_isblank,
+        sys::u_iscntrl,
+        sys::u_isdefined,
+        sys::u_isdigit,
+        sys::u_isgraph,
+        sys::u_isIDIgnorable,
+        sys::u_isIDPart,
+        sys::u_isIDStart,
+        sys::u_isISOControl,
+        sys::u_isJavaIDPart,
+        sys::u_isJavaIDStart,
+        sys::u_isJavaSpaceChar,
+        sys::u_islower,
+        sys::u_isMirrored,
+        sys::u_isprint,
+        sys::u_ispunct,
+        sys::u_isspace,
+        sys::u_istitle,
+        sys::u_isUAlphabetic,
+        sys::u_isULowercase,
+        sys::u_isupper,
+        sys::u_isUUppercase,
+        sys::u_isUWhiteSpace,
+        sys::u_isWhitespace,
+        sys::u_isxdigit,
+];
+
+/// IntlChar's code-point operations; `op` numbers are shared with
+/// lower/prelude/intl.php (0..27 the is* family in declaration order).
+pub fn uchar_op(op: i64, c: i32, a: i64) -> UcharOut {
+    use UcharOut::*;
+    // SAFETY: plain ICU property lookups on a validated code point.
+    unsafe {
+        match op {
+            0..=27 => Bool(UCHAR_IS[op as usize](c) != 0),
+            40 => Bool(sys::u_hasBinaryProperty(c, a as i32) != 0),
+            41 => Int(sys::u_charDigitValue(c) as i64),
+            42 => Int(sys::u_charDirection(c) as i64),
+            43 => Int(sys::u_charType(c) as i64),
+            44 => Int(sys::ublock_getCode(c) as i64),
+            45 => Int(sys::u_getCombiningClass(c) as i64),
+            46 => Int(sys::u_getIntPropertyValue(c, a as i32) as i64),
+            47 => match sys::u_digit(c, a as i8) {
+                -1 => Fail,
+                d => Int(d as i64),
+            },
+            50 => Cp(sys::u_tolower(c)),
+            51 => Cp(sys::u_toupper(c)),
+            52 => Cp(sys::u_totitle(c)),
+            53 => Cp(sys::u_foldCase(c, a as u32)),
+            54 => Cp(sys::u_charMirror(c)),
+            55 => Cp(sys::u_getBidiPairedBracket(c)),
+            60 => fill_c(|out, cap, st| sys::u_charName(c, a as i32, out, cap, st)).map_or(Fail, Str),
+            61 => fill_u16(|out, cap, st| sys::u_getFC_NFKC_Closure(c, out, cap, st)).map_or(Fail, |u| Str(from_u16(&u))),
+            62 => Float(sys::u_getNumericValue(c)),
+            63 => {
+                let mut v = [0u8; 4];
+                sys::u_charAge(c, v.as_mut_ptr());
+                Version(v)
+            }
+            _ => Fail,
+        }
+    }
+}
+
+pub fn unicode_version() -> [u8; 4] {
+    let mut v = [0u8; 4];
+    // SAFETY: 4-byte UVersionInfo out.
+    unsafe { sys::u_getUnicodeVersion(v.as_mut_ptr()) };
+    v
+}
+
+/// `u_charFromName`: the code point, or the failure status.
+pub fn char_from_name(name: &[u8], choice: i32) -> Result<i32, UErrorCode> {
+    let n = cstr(name);
+    let mut st = U_ZERO_ERROR;
+    // SAFETY: valid C string.
+    let c = unsafe { sys::u_charFromName(choice, n.as_ptr(), &mut st) };
+    if st > 0 { Err(st) } else { Ok(c) }
+}
+
+/// The non-code-point IntlChar lookups: 0 forDigit(a, b), 1 max value(a),
+/// 2 min value(a), 3 property enum(name), 4 property name(a, b) (None when
+/// ICU has none), 5 property value enum(a, name), 6 property value name(a, b, c).
+pub fn uchar_prop(op: i64, a: i32, b: i32, c: i32, name: &[u8]) -> Option<UcharOut> {
+    let n = cstr(name);
+    // SAFETY: ICU lookups; returned names are static strings.
+    unsafe {
+        Some(match op {
+            0 => UcharOut::Int(sys::u_forDigit(a, b as i8) as i64),
+            1 => UcharOut::Int(sys::u_getIntPropertyMaxValue(a) as i64),
+            2 => UcharOut::Int(sys::u_getIntPropertyMinValue(a) as i64),
+            3 => UcharOut::Int(sys::u_getPropertyEnum(n.as_ptr()) as i64),
+            4 => {
+                let p = sys::u_getPropertyName(a, b);
+                if p.is_null() { return None; }
+                UcharOut::Str(static_cstr(p))
+            }
+            5 => UcharOut::Int(sys::u_getPropertyValueEnum(a, n.as_ptr()) as i64),
+            _ => {
+                let p = sys::u_getPropertyValueName(a, b, c);
+                if p.is_null() { return None; }
+                UcharOut::Str(static_cstr(p))
+            }
+        })
+    }
+}
+
+extern "C" fn collect_types(ctx: *const c_void, start: i32, limit: i32, ty: i32) -> i8 {
+    // SAFETY: ctx is the &mut Vec passed by char_type_ranges for this call only.
+    let v = unsafe { &mut *(ctx as *mut Vec<(i32, i32, i32)>) };
+    v.push((start, limit, ty));
+    1
+}
+
+/// `u_enumCharTypes`: every (start, limit, general category) range.
+pub fn char_type_ranges() -> Vec<(i32, i32, i32)> {
+    let mut v: Vec<(i32, i32, i32)> = Vec::new();
+    // SAFETY: the callback only runs during this call; ctx outlives it.
+    unsafe { sys::u_enumCharTypes(collect_types, &mut v as *mut _ as *const c_void) };
+    v
 }

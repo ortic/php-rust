@@ -288,3 +288,87 @@ pub fn grapheme_levenshtein(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpErr
     }
     Ok(Zval::Long(prev[m]))
 }
+
+/// `__grapheme_extract($s, $size, $type, $offset)` → `[$string, $next]`, or
+/// 1 (start not in the string) / 2 (no character start after it): the host half of `grapheme_extract` (the prelude wrapper checks the
+/// arguments and writes `$next`). An offset inside a UTF-8 sequence moves
+/// forward to the next character start; each ill-formed sequence is one
+/// U+FFFD cluster, as ICU's UTF-8 UText sees it. `$type`: 0 count clusters,
+/// 1 at most `$size` bytes, 2 at most `$size` code points (whole clusters).
+pub fn grapheme_extract_host(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let bytes = bytes_at(args, ctx, 0);
+    let size = args.get(1).map(|v| convert::to_long_cast(v, ctx.diags)).unwrap_or(0);
+    let ty = args.get(2).map(|v| convert::to_long_cast(v, ctx.diags)).unwrap_or(0);
+    let mut off = args.get(3).map(|v| convert::to_long_cast(v, ctx.diags)).unwrap_or(0);
+    let len = bytes.len() as i64;
+    if off < 0 {
+        off += len;
+    }
+    if off < 0 || off >= len {
+        return Ok(Zval::Long(1));
+    }
+    // Not U8_IS_SINGLE nor U8_IS_LEAD (0xC2..=0xF4): skip forward; running
+    // off the end is "invalid input string" (status 2 for the prelude).
+    let mut start = off as usize;
+    while bytes[start] >= 0x80 && !(0xC2..=0xF4).contains(&bytes[start]) {
+        start += 1;
+        if start >= bytes.len() {
+            return Ok(Zval::Long(2));
+        }
+    }
+    let rest = &bytes[start..];
+    // Lossy decode, remembering each char's original byte offset.
+    let mut text = String::new();
+    let mut origin: Vec<usize> = Vec::new();
+    let mut i = 0;
+    while i < rest.len() {
+        match std::str::from_utf8(&rest[i..]) {
+            Ok(t) => {
+                for (k, c) in t.char_indices() {
+                    origin.push(i + k);
+                    text.push(c);
+                }
+                break;
+            }
+            Err(e) => {
+                let good = e.valid_up_to();
+                let t = std::str::from_utf8(&rest[i..i + good]).unwrap_or("");
+                for (k, c) in t.char_indices() {
+                    origin.push(i + k);
+                    text.push(c);
+                }
+                origin.push(i + good);
+                text.push('\u{FFFD}');
+                i += good + e.error_len().unwrap_or(rest.len() - i - good);
+            }
+        }
+    }
+    // Char index of each byte offset in `text` → original offset.
+    let char_starts: Vec<usize> = text.char_indices().map(|(b, _)| b).collect();
+    let orig_of = |tb: usize| -> usize {
+        match char_starts.binary_search(&tb) {
+            Ok(ci) => origin[ci],
+            Err(_) => rest.len(),
+        }
+    };
+    let (mut end, mut taken, mut chars) = (0usize, 0i64, 0i64);
+    for (gb, g) in text.grapheme_indices(true) {
+        let g_end = orig_of(gb + g.len());
+        let ok = match ty {
+            1 => (g_end as i64) <= size,
+            2 => chars + g.chars().count() as i64 <= size,
+            _ => taken < size,
+        };
+        if !ok {
+            break;
+        }
+        let _ = gb;
+        end = g_end;
+        taken += 1;
+        chars += g.chars().count() as i64;
+    }
+    let mut out = PhpArray::new();
+    let _ = out.append(Zval::Str(PhpStr::new(rest[..end].to_vec())));
+    let _ = out.append(Zval::Long((start + end) as i64));
+    Ok(Zval::Array(std::rc::Rc::new(out)))
+}

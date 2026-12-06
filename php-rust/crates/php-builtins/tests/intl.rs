@@ -284,3 +284,160 @@ object(IntlDateFormatter)#1 (0) {
 }
 "##);
 }
+
+#[test]
+fn intl_char() {
+    let out = run(r##"
+$cps = ["A", "a", "é", "ß", "ǅ", "7", "½", "٣", "(", " ", "\t", "\u{1F600}", "א", "ア", 0x378, 0xD800, 0x10FFFF, 0, 0x2028];
+$ops = ['isalnum','isalpha','isbase','isblank','iscntrl','isdefined','isdigit','isgraph','isIDIgnorable','isIDPart','isIDStart','isISOControl','isJavaIDPart','isJavaIDStart','isJavaSpaceChar','islower','isMirrored','isprint','ispunct','isspace','istitle','isUAlphabetic','isULowercase','isupper','isUUppercase','isUWhiteSpace','isWhitespace','isxdigit','charDigitValue','charDirection','charType','getBlockCode','getCombiningClass','tolower','toupper','totitle','foldCase','charMirror','getBidiPairedBracket','charName','getFC_NFKC_Closure','getNumericValue','charAge','digit','ord','chr'];
+foreach ($cps as $c) { $row = []; foreach ($ops as $o) { $row[] = json_encode(IntlChar::$o($c)); } echo bin2hex((string)$c), ': ', implode(' ', $row), "\n"; }
+var_dump(IntlChar::hasBinaryProperty("A", IntlChar::PROPERTY_ALPHABETIC), IntlChar::getIntPropertyValue("A", IntlChar::PROPERTY_GENERAL_CATEGORY), IntlChar::digit("z", 36), IntlChar::foldCase("İ", IntlChar::FOLD_CASE_EXCLUDE_SPECIAL_I), IntlChar::charName("A", IntlChar::EXTENDED_CHAR_NAME), IntlChar::charName(0x378, IntlChar::EXTENDED_CHAR_NAME));
+var_dump(IntlChar::charFromName("LATIN SMALL LETTER A"), IntlChar::charFromName("NOPE"), intl_get_error_code(), IntlChar::forDigit(11, 16), IntlChar::getIntPropertyMaxValue(IntlChar::PROPERTY_BLOCK), IntlChar::getIntPropertyMinValue(IntlChar::PROPERTY_BLOCK), IntlChar::getPropertyEnum("Alphabetic"), IntlChar::getPropertyEnum("nope"));
+var_dump(IntlChar::getPropertyName(IntlChar::PROPERTY_BIDI_CLASS), IntlChar::getPropertyName(IntlChar::PROPERTY_BIDI_CLASS, IntlChar::SHORT_PROPERTY_NAME), IntlChar::getPropertyName(9999), IntlChar::getPropertyValueEnum(IntlChar::PROPERTY_BLOCK, "greek"), IntlChar::getPropertyValueName(IntlChar::PROPERTY_BLOCK, IntlChar::BLOCK_CODE_GREEK), IntlChar::getPropertyValueName(IntlChar::PROPERTY_BLOCK, 99999), IntlChar::getUnicodeVersion());
+foreach (["ab", "\xff", "", 0x110000, -1, "\xc3\x28"] as $c) { var_dump(IntlChar::isalpha($c), intl_get_error_message()); }
+var_dump(IntlChar::charName(0x378), intl_get_error_message(), IntlChar::toupper(0x110000));
+IntlChar::enumCharNames(0x40, 0x44, function ($c, $t, $n) { echo "$c $t $n\n"; });
+var_dump(IntlChar::enumCharNames("ab", 3, 'var_dump'));
+$i = 0; IntlChar::enumCharTypes(function ($s, $e, $t) use (&$i) { if ($i++ < 5) echo "$s $e $t\n"; }); echo $i, "\n";
+var_dump(IntlChar::NO_NUMERIC_VALUE, IntlChar::UNICODE_VERSION, IntlChar::CHAR_CATEGORY_UPPERCASE_LETTER, IntlChar::BLOCK_CODE_COUNT, count((new ReflectionClass('IntlChar'))->getConstants()));
+"##);
+    assert_eq!(out, r##"41: true true true false false true false true false true true false true true false false false true false false false true false true true false false true -1 0 1 1 0 "a" "A" "A" "a" "A" "A" "LATIN CAPITAL LETTER A" "" -123456789 [1,1,0,0] false 65 "A"
+61: true true true false false true false true false true true false true true false true false true false false false true true false false false false true -1 0 2 1 0 "a" "A" "A" "a" "a" "a" "LATIN SMALL LETTER A" "" -123456789 [1,1,0,0] false 97 "a"
+c3a9: true true true false false true false true false true true false true true false true false true false false false true true false false false false false -1 0 2 2 0 "\u00e9" "\u00c9" "\u00c9" "\u00e9" "\u00e9" "\u00e9" "LATIN SMALL LETTER E WITH ACUTE" "" -123456789 [1,1,0,0] false 233 "\u00e9"
+c39f: true true true false false true false true false true true false true true false true false true false false false true true false false false false false -1 0 2 2 0 "\u00df" "\u00df" "\u00df" "\u00df" "\u00df" "\u00df" "LATIN SMALL LETTER SHARP S" "" -123456789 [1,1,0,0] false 223 "\u00df"
+c785: true true true false false true false true false true true false true true false false false true false false true true false false false false false false -1 0 3 4 0 "\u01c6" "\u01c4" "\u01c5" "\u01c6" "\u01c5" "\u01c5" "LATIN CAPITAL LETTER D WITH SMALL LETTER Z WITH CARON" "" -123456789 [1,1,0,0] false 453 "\u01c5"
+37: true false true false false true true true false true false false true false false false false true false false false false false false false false false true 7 2 9 1 0 "7" "7" "7" "7" "7" "7" "DIGIT SEVEN" "" 7 [1,1,0,0] 7 55 "7"
+c2bd: false false true false false true false true false false false false false false false false false true false false false false false false false false false false -1 10 11 2 0 "\u00bd" "\u00bd" "\u00bd" "\u00bd" "\u00bd" "\u00bd" "VULGAR FRACTION ONE HALF" "" 0.5 [1,1,0,0] false 189 "\u00bd"
+d9a3: true false true false false true true true false true false false true false false false false true false false false false false false false false false true 3 5 9 12 0 "\u0663" "\u0663" "\u0663" "\u0663" "\u0663" "\u0663" "ARABIC-INDIC DIGIT THREE" "" 3 [1,1,0,0] 3 1635 "\u0663"
+28: false false false false false true false true false false false false false false false false true true true false false false false false false false false false -1 10 20 1 0 "(" "(" "(" "(" ")" ")" "LEFT PARENTHESIS" "" -123456789 [1,1,0,0] false 40 "("
+20: false false false true false true false false false false false false false false true false false true false true false false false false false true true false -1 9 12 1 0 " " " " " " " " " " " " "SPACE" "" -123456789 [1,1,0,0] false 32 " "
+09: false false false true true true false false false false false true false false false false false false false true false false false false false true true false -1 8 15 1 0 "\t" "\t" "\t" "\t" "\t" "\t" "" "" -123456789 [1,1,0,0] false 9 "\t"
+f09f9880: false false false false false true false true false false false false false false false false false true false false false false false false false false false false -1 10 27 206 0 "\ud83d\ude00" "\ud83d\ude00" "\ud83d\ude00" "\ud83d\ude00" "\ud83d\ude00" "\ud83d\ude00" "GRINNING FACE" "" -123456789 [6,1,0,0] false 128512 "\ud83d\ude00"
+d790: true true true false false true false true false true true false true true false false false true false false false true false false false false false false -1 1 5 11 0 "\u05d0" "\u05d0" "\u05d0" "\u05d0" "\u05d0" "\u05d0" "HEBREW LETTER ALEF" "" -123456789 [1,1,0,0] false 1488 "\u05d0"
+e382a2: true true true false false true false true false true true false true true false false false true false false false true false false false false false false -1 0 5 63 0 "\u30a2" "\u30a2" "\u30a2" "\u30a2" "\u30a2" "\u30a2" "KATAKANA LETTER A" "" -123456789 [1,1,0,0] false 12450 "\u30a2"
+383838: false false false false false false false false false false false false false false false false false false false false false false false false false false false false -1 0 0 8 0 888 888 888 888 888 888 "" "" -123456789 [0,0,0,0] false 888 "\u0378"
+3535323936: false false false false false true false false false false false false false false false false false false false false false false false false false false false false -1 0 18 75 0 55296 55296 55296 55296 55296 55296 "" "" -123456789 [2,0,0,0] false 55296 
+31313134313131: false false false false false false false false false false false false false false false false false false false false false false false false false false false false -1 18 0 110 0 1114111 1114111 1114111 1114111 1114111 1114111 "" "" -123456789 [2,0,0,0] false 1114111 "\udbff\udfff"
+30: false false false false true true false false true false false true true false false false false false false false false false false false false false false false -1 18 15 1 0 0 0 0 0 0 0 "" "" -123456789 [1,1,0,0] false 0 "\u0000"
+38323332: false false false false true true false false false false false false false false true false false true false true false false false false false true true false -1 9 13 40 0 8232 8232 8232 8232 8232 8232 "LINE SEPARATOR" "" -123456789 [1,1,0,0] false 8232 "\u2028"
+bool(true)
+int(1)
+int(35)
+string(1) "i"
+string(22) "LATIN CAPITAL LETTER A"
+string(17) "<unassigned-0378>"
+int(97)
+NULL
+int(12)
+int(98)
+int(346)
+int(0)
+int(0)
+int(-1)
+string(10) "Bidi_Class"
+string(2) "bc"
+bool(false)
+int(8)
+string(16) "Greek_And_Coptic"
+bool(false)
+array(4) {
+  [0]=>
+  int(17)
+  [1]=>
+  int(0)
+  [2]=>
+  int(0)
+  [3]=>
+  int(0)
+}
+NULL
+string(147) "IntlChar::isalpha(): Passing a UTF-8 character for codepoint requires a string which is exactly one UTF-8 codepoint long.: U_ILLEGAL_ARGUMENT_ERROR"
+NULL
+string(69) "IntlChar::isalpha(): Codepoint out of range: U_ILLEGAL_ARGUMENT_ERROR"
+NULL
+string(147) "IntlChar::isalpha(): Passing a UTF-8 character for codepoint requires a string which is exactly one UTF-8 codepoint long.: U_ILLEGAL_ARGUMENT_ERROR"
+NULL
+string(69) "IntlChar::isalpha(): Codepoint out of range: U_ILLEGAL_ARGUMENT_ERROR"
+NULL
+string(69) "IntlChar::isalpha(): Codepoint out of range: U_ILLEGAL_ARGUMENT_ERROR"
+NULL
+string(147) "IntlChar::isalpha(): Passing a UTF-8 character for codepoint requires a string which is exactly one UTF-8 codepoint long.: U_ILLEGAL_ARGUMENT_ERROR"
+string(0) ""
+string(147) "IntlChar::isalpha(): Passing a UTF-8 character for codepoint requires a string which is exactly one UTF-8 codepoint long.: U_ILLEGAL_ARGUMENT_ERROR"
+NULL
+64 0 COMMERCIAL AT
+65 0 LATIN CAPITAL LETTER A
+66 0 LATIN CAPITAL LETTER B
+67 0 LATIN CAPITAL LETTER C
+bool(false)
+0 32 15
+32 33 12
+33 36 23
+36 37 25
+37 40 23
+4144
+float(-123456789)
+string(4) "17.0"
+int(1)
+int(347)
+int(666)
+"##);
+}
+
+#[test]
+fn grapheme_extract() {
+    let out = run(r##"
+$s = "ae\u{0301}x\u{1F468}\u{200D}\u{1F469}z";
+foreach ([[2, 0, 0], [3, 1, 0], [4, 2, 0], [1, 0, 1], [2, 0, 3], [10, 0, 0], [2, 1, 4], [2, 2, 3], [1, 0, 2], [0, 0, 0], [5, 1, 1]] as [$n, $t, $o]) {
+  $next = null; $r = grapheme_extract($s, $n, $t, $o, $next); var_dump($r === false ? false : bin2hex($r), $next);
+}
+var_dump(grapheme_extract("abc", 2), grapheme_extract("abc", 1, GRAPHEME_EXTR_COUNT, -1, $nx), $nx, bin2hex(grapheme_extract("a\xffb", 3, 0, 0, $nx)), $nx, grapheme_extract("", 1));
+foreach ([[-1, 0, 0], [1, 9, 0], [1, 0, 5], [1, 0, -9], [1, 0, 3]] as [$n, $t, $o]) { try { var_dump(grapheme_extract("abc", $n, $t, $o)); } catch (Throwable $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; } }
+var_dump(grapheme_extract("abc", 1, 0, 5), intl_get_error_message(), grapheme_extract("", 1), intl_get_error_message(), grapheme_extract("e\u{301}\u{301}\u{301}", 2, 1), grapheme_extract("\xff\u{301}b", 1));
+var_dump(grapheme_extract("a\x80\x80", 1, 0, 1), intl_get_error_message(), grapheme_extract("\xc0a", 1), grapheme_extract("\xf5\xffz", 1));
+"##);
+    assert_eq!(out, r##"string(8) "6165cc81"
+int(4)
+string(2) "61"
+int(1)
+string(10) "6165cc8178"
+int(5)
+string(6) "65cc81"
+int(4)
+string(24) "78f09f91a8e2808df09f91a9"
+int(16)
+string(34) "6165cc8178f09f91a8e2808df09f91a97a"
+int(17)
+string(2) "78"
+int(5)
+string(2) "78"
+int(5)
+string(4) "cc81"
+int(4)
+string(0) ""
+int(0)
+string(8) "65cc8178"
+int(5)
+string(2) "ab"
+string(1) "c"
+int(3)
+string(6) "61ff62"
+int(3)
+bool(false)
+ValueError: grapheme_extract(): Argument #2 ($size) must be greater than or equal to 0
+ValueError: grapheme_extract(): Argument #3 ($type) must be one of GRAPHEME_EXTR_COUNT, GRAPHEME_EXTR_MAXBYTES, or GRAPHEME_EXTR_MAXCHARS
+bool(false)
+bool(false)
+bool(false)
+bool(false)
+string(75) "grapheme_extract(): start not contained in string: U_ILLEGAL_ARGUMENT_ERROR"
+bool(false)
+string(75) "grapheme_extract(): start not contained in string: U_ILLEGAL_ARGUMENT_ERROR"
+string(0) ""
+string(2) "́"
+bool(false)
+string(84) "grapheme_extract(): grapheme_extract: invalid input string: U_ILLEGAL_ARGUMENT_ERROR"
+string(1) "a"
+string(1) "z"
+"##);
+}

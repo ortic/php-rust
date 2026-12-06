@@ -88,8 +88,14 @@ fn u16_arg(args: &[Zval], ctx: &mut Ctx, i: usize) -> Result<Vec<u16>, UErrorCod
 // ------------------------------ errors ------------------------------
 
 /// `__intl_err(int $code, string $msg)`: set the global error ("" = none).
+/// A null message sets only the code (intl_error_set_code: IntlChar keeps
+/// the previous text).
 pub fn intl_err_set(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
     let code = arg_long(args, ctx, 0);
+    if matches!(args.get(1).map(|v| v.deref_clone()), Some(Zval::Null)) {
+        ERROR.with(|e| e.borrow_mut().0 = code);
+        return Ok(Zval::Null);
+    }
     let msg = arg_bytes(args, ctx, 1);
     ERROR.with(|e| *e.borrow_mut() = (code, msg));
     Ok(Zval::Null)
@@ -575,4 +581,122 @@ pub fn datefmt_set(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
         }
     };
     Ok(ok_or_false(r.map(|_| Zval::Bool(true))))
+}
+
+// -------------------------------- IntlChar --------------------------------
+
+fn uchar_zval(o: icuio::UcharOut) -> Zval {
+    use icuio::UcharOut::*;
+    match o {
+        Bool(b) => Zval::Bool(b),
+        Int(i) => Zval::Long(i),
+        Cp(c) => Zval::Long(c as i64),
+        Str(s) => str_z(s),
+        Float(f) => Zval::Double(f),
+        Version(v) => {
+            let mut a = PhpArray::new();
+            for x in v {
+                let _ = a.append(Zval::Long(x as i64));
+            }
+            Zval::Array(std::rc::Rc::new(a))
+        }
+        Fail => Zval::Bool(false),
+    }
+}
+/// `__ichar_cp($fn, int|string $codepoint)` → int | null, setting the global
+/// error on failure (convert_cp: one UTF-8 code point, or 0..=0x10FFFF).
+pub fn ichar_cp(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let func = arg_bytes(args, ctx, 0);
+    let fail = |text: &str| {
+        let mut m = func.clone();
+        m.extend_from_slice(b"(): ");
+        m.extend_from_slice(text.as_bytes());
+        ERROR.with(|e| *e.borrow_mut() = (icuio::U_ILLEGAL_ARGUMENT_ERROR as i64, m));
+        Ok(Zval::Null)
+    };
+    let cp: i64 = match args.get(1).map(|v| v.deref_clone()) {
+        Some(Zval::Str(s)) => {
+            let b = s.as_bytes();
+            let (cp, used) = match std::str::from_utf8(b) {
+                Ok(t) => match t.chars().next() {
+                    Some(c) => (c as i64, c.len_utf8()),
+                    None => (-1, 0),
+                },
+                Err(e) if e.valid_up_to() > 0 => {
+                    let c = std::str::from_utf8(&b[..e.valid_up_to()]).unwrap().chars().next().unwrap();
+                    (c as i64, c.len_utf8())
+                }
+                Err(e) => (-1, e.error_len().unwrap_or(b.len())),
+            };
+            if b.is_empty() || used != b.len() {
+                return fail("Passing a UTF-8 character for codepoint requires a string which is exactly one UTF-8 codepoint long.");
+            }
+            cp
+        }
+        Some(v) => convert::to_long_cast(&v, ctx.diags),
+        None => -1,
+    };
+    if !(0..=0x10FFFF).contains(&cp) {
+        return fail("Codepoint out of range");
+    }
+    Ok(Zval::Long(cp))
+}
+/// `__ichar($op, $cp, $arg)` — see icuio::uchar_op.
+pub fn ichar(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let op = arg_long(args, ctx, 0);
+    let c = arg_long(args, ctx, 1) as i32;
+    let a = arg_long(args, ctx, 2);
+    Ok(uchar_zval(icuio::uchar_op(op, c, a)))
+}
+/// `__ichar_chr($cp)`: UTF-8 bytes of a code point (U8_APPEND: surrogates
+/// encode as 3 bytes like any BMP value).
+pub fn ichar_chr(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let c = arg_long(args, ctx, 0) as u32;
+    let b = match c {
+        0..=0x7F => vec![c as u8],
+        0x80..=0x7FF => vec![0xC0 | (c >> 6) as u8, 0x80 | (c & 0x3F) as u8],
+        0x800..=0xFFFF => vec![0xE0 | (c >> 12) as u8, 0x80 | ((c >> 6) & 0x3F) as u8, 0x80 | (c & 0x3F) as u8],
+        _ => vec![
+            0xF0 | (c >> 18) as u8,
+            0x80 | ((c >> 12) & 0x3F) as u8,
+            0x80 | ((c >> 6) & 0x3F) as u8,
+            0x80 | (c & 0x3F) as u8,
+        ],
+    };
+    Ok(str_z(b))
+}
+/// `__ichar_prop($op, $a, $b, $c, $name)` — see icuio::uchar_prop.
+pub fn ichar_prop(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let op = arg_long(args, ctx, 0);
+    let (a, b, c) = (arg_long(args, ctx, 1) as i32, arg_long(args, ctx, 2) as i32, arg_long(args, ctx, 3) as i32);
+    let name = arg_bytes(args, ctx, 4);
+    Ok(icuio::uchar_prop(op, a, b, c, &name).map_or(Zval::Bool(false), uchar_zval))
+}
+/// `__ichar_from_name($name, $choice)` → int | null (code-only error).
+pub fn ichar_from_name(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let name = arg_bytes(args, ctx, 0);
+    let choice = arg_long(args, ctx, 1) as i32;
+    Ok(match icuio::char_from_name(&name, choice) {
+        Ok(c) => Zval::Long(c as i64),
+        Err(st) => {
+            ERROR.with(|e| e.borrow_mut().0 = st as i64);
+            Zval::Null
+        }
+    })
+}
+/// `__ichar_version()` → [major, minor, micro, milli] of ICU's Unicode.
+pub fn ichar_version(_: &[Zval], _: &mut Ctx) -> Result<Zval, PhpError> {
+    Ok(uchar_zval(icuio::UcharOut::Version(icuio::unicode_version())))
+}
+/// `__ichar_types()` → list of [start, limit, type] ranges.
+pub fn ichar_types(_: &[Zval], _: &mut Ctx) -> Result<Zval, PhpError> {
+    let mut a = PhpArray::new();
+    for (s, l, t) in icuio::char_type_ranges() {
+        let mut r = PhpArray::new();
+        for x in [s, l, t] {
+            let _ = r.append(Zval::Long(x as i64));
+        }
+        let _ = a.append(Zval::Array(std::rc::Rc::new(r)));
+    }
+    Ok(Zval::Array(std::rc::Rc::new(a)))
 }

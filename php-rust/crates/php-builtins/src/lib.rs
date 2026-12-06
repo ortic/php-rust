@@ -523,6 +523,7 @@ pub fn registry() -> Registry {
     add(b"grapheme_strstr", grapheme::grapheme_strstr);
     add(b"grapheme_stristr", grapheme::grapheme_stristr);
     add(b"grapheme_levenshtein", grapheme::grapheme_levenshtein);
+    add(b"__grapheme_extract", grapheme::grapheme_extract_host);
     // ext/intl over the system ICU (intl.rs → php_types::icuio); the classes
     // and numfmt_*/collator_*/locale_* functions live in lower/prelude/intl.php.
     add(b"intl_get_error_code", intl::intl_get_error_code);
@@ -570,6 +571,13 @@ pub fn registry() -> Registry {
     add(b"__datefmt_parse", intl::datefmt_parse);
     add(b"__datefmt_get", intl::datefmt_get);
     add(b"__datefmt_set", intl::datefmt_set);
+    add(b"__ichar", intl::ichar);
+    add(b"__ichar_cp", intl::ichar_cp);
+    add(b"__ichar_chr", intl::ichar_chr);
+    add(b"__ichar_prop", intl::ichar_prop);
+    add(b"__ichar_from_name", intl::ichar_from_name);
+    add(b"__ichar_version", intl::ichar_version);
+    add(b"__ichar_types", intl::ichar_types);
     add(b"number_format", string::number_format);
     add(b"version_compare", string::version_compare);
     add(b"openssl_x509_parse", openssl::openssl_x509_parse);
