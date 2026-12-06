@@ -184,6 +184,18 @@ icu_extern! {
     fn uspoof_areConfusableUTF8(sc: *const c_void, a: *const c_char, al: i32, b: *const c_char, bl: i32, st: *mut UErrorCode) -> i32;
     fn uset_openPatternOptions(pat: *const u16, len: i32, options: u32, st: *mut UErrorCode) -> *mut c_void;
     fn uset_close(set: *mut c_void);
+    fn ubrk_open(ty: i32, loc: *const c_char, text: *const u16, len: i32, st: *mut UErrorCode) -> *mut c_void;
+    fn ubrk_openRules(rules: *const u16, len: i32, text: *const u16, tlen: i32, pe: *mut UParseError, st: *mut UErrorCode) -> *mut c_void;
+    fn ubrk_openBinaryRules(bin: *const u8, len: i32, text: *const u16, tlen: i32, st: *mut UErrorCode) -> *mut c_void;
+    fn ubrk_close(bi: *mut c_void);
+    fn ubrk_setUText(bi: *mut c_void, ut: *mut c_void, st: *mut UErrorCode);
+    fn ubrk_first(bi: *mut c_void) -> i32;
+    fn ubrk_next(bi: *mut c_void) -> i32;
+    fn ubrk_getRuleStatusVec(bi: *mut c_void, out: *mut i32, cap: i32, st: *mut UErrorCode) -> i32;
+    fn ubrk_getBinaryRules(bi: *mut c_void, out: *mut u8, cap: i32, st: *mut UErrorCode) -> i32;
+    fn ubrk_getLocaleByType(bi: *const c_void, ty: i32, st: *mut UErrorCode) -> *const c_char;
+    fn utext_openUTF8(ut: *mut c_void, s: *const c_char, len: i64, st: *mut UErrorCode) -> *mut c_void;
+    fn utext_close(ut: *mut c_void) -> *mut c_void;
     fn ucol_open(loc: *const c_char, st: *mut UErrorCode) -> *mut c_void;
     fn ucol_close(c: *mut c_void);
     fn ucol_strcoll(c: *const c_void, s: *const u16, sl: i32, t: *const u16, tl: i32) -> i32;
@@ -1105,6 +1117,7 @@ unsafe extern "C" {
     fn phpr_msg_parse(m: *const c_void, t: *const u16, len: i32, count: *mut i32, st: *mut UErrorCode) -> *mut PhprMsgArg;
     fn phpr_msg_parse_free(a: *mut PhprMsgArg, n: i32);
     fn phpr_msg_set_tz(m: *mut c_void, id: *const u16, len: i32);
+    fn phpr_brk_rules(bi: *mut c_void, out: *mut u16, cap: i32, st: *mut UErrorCode) -> i32;
 }
 
 /// A MessageFormat argument or parse result (kinds of the C++ shim).
@@ -1238,5 +1251,109 @@ impl Drop for MsgFmt {
     fn drop(&mut self) {
         // SAFETY: owned pointer from the shim, deleted exactly once.
         unsafe { phpr_msg_close(self.0) }
+    }
+}
+
+// ----------------------------- break iterators -----------------------------
+
+/// How a break iterator is built: an ICU UBreakIteratorType for a locale, or
+/// rule source / compiled binary rules.
+pub enum BrkSpec<'a> {
+    Builtin(i32, &'a [u8]),
+    Rules(&'a [u16]),
+    Binary(&'a [u8]),
+}
+
+/// An owned `UBreakIterator*`.
+pub struct Brk(*mut c_void);
+
+impl Brk {
+    /// `Err((status, line, offset))` (line/offset only for rule source).
+    pub fn open(spec: BrkSpec) -> Result<Brk, (UErrorCode, i32, i32)> {
+        let mut st = U_ZERO_ERROR;
+        let mut pe = UParseError::new();
+        // SAFETY: inputs valid for the call; ICU copies what it keeps.
+        let p = unsafe {
+            match spec {
+                BrkSpec::Builtin(ty, loc) => {
+                    let l = cstr(loc);
+                    sys::ubrk_open(ty, l.as_ptr(), std::ptr::null(), 0, &mut st)
+                }
+                BrkSpec::Rules(r) => sys::ubrk_openRules(r.as_ptr(), r.len() as i32, std::ptr::null(), 0, &mut pe, &mut st),
+                BrkSpec::Binary(b) => sys::ubrk_openBinaryRules(b.as_ptr(), b.len() as i32, std::ptr::null(), 0, &mut st),
+            }
+        };
+        if st > 0 || p.is_null() {
+            if !p.is_null() {
+                // SAFETY: from ubrk_open*.
+                unsafe { sys::ubrk_close(p) };
+            }
+            return Err((st.max(U_ILLEGAL_ARGUMENT_ERROR), pe.line, pe.offset));
+        }
+        Ok(Brk(p))
+    }
+    /// Every boundary of `text` (UTF-8 byte offsets, as ext/intl's UText)
+    /// with its rule status vector.
+    pub fn boundaries(&mut self, text: &[u8]) -> Result<Vec<(i32, Vec<i32>)>, UErrorCode> {
+        let mut st = U_ZERO_ERROR;
+        let mut out = Vec::new();
+        // SAFETY: the UText borrows `text` only until it is closed below,
+        // after the iterator has been run to the end.
+        unsafe {
+            let ut = sys::utext_openUTF8(std::ptr::null_mut(), text.as_ptr() as *const c_char, text.len() as i64, &mut st);
+            if st > 0 {
+                return Err(st);
+            }
+            sys::ubrk_setUText(self.0, ut, &mut st);
+            if st <= 0 {
+                let mut pos = sys::ubrk_first(self.0);
+                while pos >= 0 {
+                    let mut v = [0i32; 16];
+                    let mut s2 = U_ZERO_ERROR;
+                    let n = sys::ubrk_getRuleStatusVec(self.0, v.as_mut_ptr(), 16, &mut s2);
+                    out.push((pos, v[..(n.clamp(0, 16)) as usize].to_vec()));
+                    pos = sys::ubrk_next(self.0);
+                }
+                // Detach before the UText (and `text`) go away.
+                let mut s3 = U_ZERO_ERROR;
+                let empty = sys::utext_openUTF8(std::ptr::null_mut(), c"".as_ptr(), 0, &mut s3);
+                sys::ubrk_setUText(self.0, empty, &mut s3);
+                sys::utext_close(empty);
+            }
+            sys::utext_close(ut);
+        }
+        if st > 0 { Err(st) } else { Ok(out) }
+    }
+    pub fn rules(&self) -> Result<Vec<u8>, UErrorCode> {
+        let p = self.0;
+        // SAFETY: live iterator, sized buffer.
+        fill_u16(|out, cap, st| unsafe { phpr_brk_rules(p, out, cap, st) }).map(|u| from_u16(&u))
+    }
+    pub fn binary_rules(&self) -> Result<Vec<u8>, UErrorCode> {
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: preflight then fill a buffer of the reported size.
+        unsafe {
+            let n = sys::ubrk_getBinaryRules(self.0, std::ptr::null_mut(), 0, &mut st);
+            if st > 0 && st != U_BUFFER_OVERFLOW_ERROR {
+                return Err(st);
+            }
+            let mut buf = vec![0u8; n.max(0) as usize];
+            st = U_ZERO_ERROR;
+            sys::ubrk_getBinaryRules(self.0, buf.as_mut_ptr(), n, &mut st);
+            if st > 0 { Err(st) } else { Ok(buf) }
+        }
+    }
+    pub fn locale(&self, ty: i32) -> Result<Vec<u8>, UErrorCode> {
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: live iterator; the name is owned by it.
+        let p = unsafe { sys::ubrk_getLocaleByType(self.0, ty, &mut st) };
+        if st > 0 { Err(st) } else { Ok(static_cstr(p)) }
+    }
+}
+
+impl Drop for Brk {
+    fn drop(&mut self) {
+        // SAFETY: owned pointer from ubrk_open*, closed exactly once.
+        unsafe { sys::ubrk_close(self.0) }
     }
 }

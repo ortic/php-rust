@@ -640,3 +640,119 @@ string(1) "0"
 string(62) "MessageFormatter::parseMessage(): Parsing failed: U_ZERO_ERROR"
 "##);
 }
+
+#[test]
+fn break_iterators() {
+    let out = run(r##"
+$t = "Héllo wörld, it's 3.5 o'clock! Ünïcode 😀 ok.";
+foreach (['createWordInstance', 'createCharacterInstance', 'createLineInstance', 'createSentenceInstance', 'createCodePointInstance'] as $c) {
+  $b = $c === 'createCodePointInstance' ? IntlBreakIterator::$c() : IntlBreakIterator::$c('en'); var_dump(get_class($b)); $b->setText($t);
+  echo json_encode(iterator_to_array($b)), "\n";
+  echo json_encode([$b->first(), $b->next(), $b->next(2), $b->current(), $b->last(), $b->previous(), $b->following(7), $b->preceding(7), $b->isBoundary(6), $b->isBoundary(2), $b->preceding(0), $b->following(999)]), "\n";
+}
+$w = IntlBreakIterator::createWordInstance(''); $w->setText($t);
+$s = []; foreach ($w as $k => $pos) { $s[] = [$k, $pos, $w->getRuleStatus()]; } echo json_encode($s), "\n";
+echo json_encode(iterator_to_array($w->getPartsIterator())), "\n";
+echo json_encode(iterator_to_array($w->getPartsIterator(IntlPartsIterator::KEY_LEFT))), json_encode(iterator_to_array($w->getPartsIterator(IntlPartsIterator::KEY_RIGHT))), "\n";
+var_dump($w->getText(), $w->getLocale(Locale::VALID_LOCALE), $w->getErrorCode(), $w->getErrorMessage(), $w, IntlBreakIterator::DONE, IntlBreakIterator::WORD_LETTER);
+$e = IntlBreakIterator::createWordInstance('en'); var_dump($e->getText(), $e->first(), $e->current(), $e->next(), $e->following(3), intl_get_error_message());
+try { $w->following(-1); } catch (Throwable $x) { echo get_class($x), ': ', $x->getMessage(), "\n"; } var_dump(intl_get_error_message());
+$r = new IntlRuleBasedBreakIterator('$a=[a-z]; $a+;'); $r->setText('ab cd'); echo json_encode(iterator_to_array($r)), json_encode($r->getRuleStatusVec()), "\n"; var_dump(strlen($r->getRules()) > 0);
+try { new IntlRuleBasedBreakIterator('[['); } catch (Throwable $x) { echo get_class($x), ': ', $x->getMessage(), "\n"; }
+$c = IntlBreakIterator::createCodePointInstance(); $c->setText("a😀b"); $c->next(); $c->next(); var_dump($c->getLastCodePoint());
+$cl = clone $w; var_dump($cl->current(), $cl->getText() === $w->getText());
+var_dump($w->setText("\xff"), $w->getErrorMessage(), IntlBreakIterator::createWordInstance('xx') !== null);
+try { new IntlBreakIterator(); } catch (Throwable $x) { echo get_class($x), ': ', $x->getMessage(), "\n"; }
+var_dump((array)$w, json_encode($w));
+"##);
+    assert_eq!(out, r##"string(26) "IntlRuleBasedBreakIterator"
+[0,6,7,13,14,15,19,20,23,24,31,32,33,42,43,47,48,50,51]
+[0,6,13,13,51,50,13,6,true,false,-1,-1]
+string(26) "IntlRuleBasedBreakIterator"
+[0,1,3,4,5,6,7,8,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,35,36,38,39,40,41,42,43,47,48,49,50,51]
+[0,1,4,4,51,50,8,6,true,false,-1,-1]
+string(26) "IntlRuleBasedBreakIterator"
+[0,7,15,20,24,33,43,48,51]
+[0,7,20,20,51,48,15,0,false,false,-1,-1]
+string(26) "IntlRuleBasedBreakIterator"
+[0,33,51]
+[0,33,-1,51,51,33,33,0,false,false,-1,-1]
+string(26) "IntlCodePointBreakIterator"
+[0,1,3,4,5,6,7,8,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,35,36,38,39,40,41,42,43,47,48,49,50,51]
+[0,1,4,4,51,50,8,6,true,false,-1,-1]
+[[0,0,0],[1,6,200],[2,7,0],[3,13,200],[4,14,0],[5,15,0],[6,19,200],[7,20,0],[8,23,100],[9,24,0],[10,31,200],[11,32,0],[12,33,0],[13,42,200],[14,43,0],[15,47,0],[16,48,0],[17,50,200],[18,51,0]]
+["H\u00e9llo"," ","w\u00f6rld",","," ","it's"," ","3.5"," ","o'clock","!"," ","\u00dcn\u00efcode"," ","\ud83d\ude00"," ","ok","."]
+{"0":"H\u00e9llo","6":" ","7":"w\u00f6rld","13":",","14":" ","15":"it's","19":" ","20":"3.5","23":" ","24":"o'clock","31":"!","32":" ","33":"\u00dcn\u00efcode","42":" ","43":"\ud83d\ude00","47":" ","48":"ok","50":"."}{"6":"H\u00e9llo","7":" ","13":"w\u00f6rld","14":",","15":" ","19":"it's","20":" ","23":"3.5","24":" ","31":"o'clock","32":"!","33":" ","42":"\u00dcn\u00efcode","43":" ","47":"\ud83d\ude00","48":" ","50":"ok","51":"."}
+string(51) "Héllo wörld, it's 3.5 o'clock! Ünïcode 😀 ok."
+string(0) ""
+int(0)
+string(12) "U_ZERO_ERROR"
+object(IntlRuleBasedBreakIterator)#2 (3) {
+  ["valid"]=>
+  bool(true)
+  ["text"]=>
+  string(51) "Héllo wörld, it's 3.5 o'clock! Ünïcode 😀 ok."
+  ["type"]=>
+  string(33) "N6icu_7822RuleBasedBreakIteratorE"
+}
+int(-1)
+int(200)
+NULL
+int(0)
+int(0)
+int(-1)
+int(-1)
+string(12) "U_ZERO_ERROR"
+string(12) "U_ZERO_ERROR"
+[0,2,3,5][0]
+bool(true)
+IntlException: IntlRuleBasedBreakIterator::__construct(): unable to create RuleBasedBreakIterator from rules (parse error on line 1, offset 1)
+int(128512)
+int(0)
+bool(true)
+bool(true)
+string(12) "U_ZERO_ERROR"
+bool(true)
+Error: Call to private IntlBreakIterator::__construct() from global scope
+array(0) {
+}
+string(2) "{}"
+"##);
+}
+
+#[test]
+fn break_iterator_prompts() {
+    let out = run(r##"
+// Laravel\Prompts\Concerns\TypedValue::findPreviousWordStart's intl branch
+foreach (["hello world", "héllo wörld ", "foo-bar_baz.qux", "日本語のテキスト", "a  b", "", "x😀y z", "end."] as $before) {
+    $iterator = IntlBreakIterator::createWordInstance('');
+    $iterator->setText($before);
+    $wordStartByte = $iterator->preceding(strlen($before));
+    echo json_encode([$before, $wordStartByte, $wordStartByte === IntlBreakIterator::DONE ? null : mb_strlen(substr($before, 0, $wordStartByte), 'UTF-8')], JSON_UNESCAPED_UNICODE), "\n";
+}
+foreach (['ja', 'th', 'zh'] as $l) { $b = IntlBreakIterator::createWordInstance($l); $b->setText('日本語のテキストนี่คือภาษาไทย'); echo json_encode(iterator_to_array($b)), "\n"; }
+$l = IntlBreakIterator::createLineInstance('en'); $l->setText("A long line\nwith a hard break and soft-hyphen-words."); foreach ($l as $p) { echo $p, ':', $l->getRuleStatus(), ' '; } echo "\n";
+var_dump(IntlBreakIterator::createTitleInstance('en'));
+"##);
+    assert_eq!(out, r##"["hello world",6,6]
+["héllo wörld ",13,11]
+["foo-bar_baz.qux",4,4]
+["日本語のテキスト",12,4]
+["a  b",3,3]
+["",-1,null]
+["x😀y z",7,4]
+["end.",3,3]
+[0,9,12,24,33,42,54,63]
+[0,9,12,24,33,42,54,63]
+[0,9,12,24,33,42,54,63]
+0:0 2:0 7:0 12:100 17:0 19:0 24:0 30:0 34:0 39:0 46:0 52:0 
+object(IntlRuleBasedBreakIterator)#4 (3) {
+  ["valid"]=>
+  bool(true)
+  ["text"]=>
+  NULL
+  ["type"]=>
+  string(33) "N6icu_7822RuleBasedBreakIteratorE"
+}
+"##);
+}

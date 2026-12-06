@@ -8,8 +8,7 @@
 // "<fn>(): <text>" + the ICU code. The `__*` helper methods take the calling
 // function's name so the procedural twins report under their own name.
 // Not modelled yet: IntlCalendar/IntlTimeZone
-// (and the IntlDateFormatter methods that return them), BreakIterator,
-// ResourceBundle.
+// (and the IntlDateFormatter methods that return them), ResourceBundle.
 
 class IntlException extends Exception {}
 
@@ -1454,3 +1453,242 @@ function msgfmt_get_pattern(MessageFormatter $formatter): string|false { return 
 function msgfmt_get_locale(MessageFormatter $formatter): string { return $formatter->getLocale(); }
 function msgfmt_get_error_code(MessageFormatter $formatter): int { return $formatter->getErrorCode(); }
 function msgfmt_get_error_message(MessageFormatter $formatter): string { return $formatter->getErrorMessage(); }
+
+// Break iterators. setText() runs ICU once over a UTF-8 UText (__brk), so
+// offsets are byte offsets like ext/intl's; navigation then follows ICU's
+// RuleBasedBreakIterator over the boundary list (following/preceding
+// adjust to a code point start, isBoundary leaves the iterator on the
+// following boundary) or ext/intl's CodePointBreakIterator (kind 5).
+// Kinds: ICU UBreakIteratorType 0..4, 5 code points, 9 rules, 10 binary.
+class IntlBreakIterator implements IteratorAggregate {
+    const DONE = -1;
+    const WORD_NONE = 0; const WORD_NONE_LIMIT = 100; const WORD_NUMBER = 100; const WORD_NUMBER_LIMIT = 200;
+    const WORD_LETTER = 200; const WORD_LETTER_LIMIT = 300; const WORD_KANA = 300; const WORD_KANA_LIMIT = 400;
+    const WORD_IDEO = 400; const WORD_IDEO_LIMIT = 500;
+    const LINE_SOFT = 0; const LINE_SOFT_LIMIT = 100; const LINE_HARD = 100; const LINE_HARD_LIMIT = 200;
+    const SENTENCE_TERM = 0; const SENTENCE_TERM_LIMIT = 100; const SENTENCE_SEP = 100; const SENTENCE_SEP_LIMIT = 200;
+
+    protected $__k = 0;
+    protected $__src = '';
+    protected $__text = null;
+    protected $__b = [0];
+    protected $__s = [[0]];
+    protected $__cp = [];
+    protected $__i = 0;
+    protected $__last = -1;
+    protected $__ec = 0;
+    protected $__em = '';
+
+    private function __construct() {}
+    public static function __make($kind, $locale) {
+        $o = $kind === 5 ? new IntlCodePointBreakIterator() : IntlRuleBasedBreakIterator::__builtin();
+        $o->__k = $kind;
+        $o->__src = $kind === 5 ? '' : ($locale ?? Locale::__default());
+        return $o;
+    }
+    public static function createCharacterInstance(?string $locale = null): ?IntlBreakIterator { __intl_err(0, ''); return self::__make(0, $locale); }
+    public static function createWordInstance(?string $locale = null): ?IntlBreakIterator { __intl_err(0, ''); return self::__make(1, $locale); }
+    public static function createLineInstance(?string $locale = null): ?IntlBreakIterator { __intl_err(0, ''); return self::__make(2, $locale); }
+    public static function createSentenceInstance(?string $locale = null): ?IntlBreakIterator { __intl_err(0, ''); return self::__make(3, $locale); }
+    public static function createTitleInstance(?string $locale = null): ?IntlBreakIterator { __intl_err(0, ''); return self::__make(4, $locale); }
+    public static function createCodePointInstance(): IntlCodePointBreakIterator { __intl_err(0, ''); return self::__make(5, null); }
+
+    public function __debugInfo() {
+        $v = explode('.', INTL_ICU_VERSION)[0];
+        return ['valid' => true, 'text' => $this->__text,
+                'type' => $this->__k === 5 ? 'N3PHP22CodePointBreakIteratorE' : 'N6icu_' . $v . '22RuleBasedBreakIteratorE'];
+    }
+    public function __clone() { $this->__i = 0; $this->__last = -1; }
+    public function __reset() { $this->__ec = 0; $this->__em = ''; __intl_err(0, ''); }
+
+    public function setText(string $text): bool {
+        $this->__reset();
+        $r = __brk(1, $this->__k, $this->__src, $text);
+        if ($r === false) { $this->__ec = __intl_status(); $this->__em = 'IntlBreakIterator::setText(): Error setting text'; __intl_err($this->__ec, $this->__em); return false; }
+        $this->__text = $text;
+        $this->__b = $r[0];
+        if ($this->__k === 5) { $this->__cp = $r[1]; $this->__s = null; } else { $this->__s = $r[1]; }
+        $this->__i = 0;
+        $this->__last = -1;
+        return true;
+    }
+    public function getText(): ?string { $this->__reset(); return $this->__text; }
+    public function current(): int { $this->__reset(); return $this->__b[$this->__i]; }
+    public function first(): int { $this->__reset(); $this->__i = 0; $this->__last = -1; return 0; }
+    public function last(): int { $this->__reset(); $this->__i = count($this->__b) - 1; $this->__last = -1; return $this->__b[$this->__i]; }
+    public function __next1() {
+        if ($this->__i < count($this->__b) - 1) { $this->__last = $this->__cp[$this->__i] ?? -1; return $this->__b[++$this->__i]; }
+        $this->__last = -1;
+        return self::DONE;
+    }
+    public function __prev1() {
+        if ($this->__i > 0) { $this->__i--; $this->__last = $this->__cp[$this->__i] ?? -1; return $this->__b[$this->__i]; }
+        $this->__last = -1;
+        return self::DONE;
+    }
+    public function next(?int $offset = null): int {
+        $this->__reset();
+        if ($offset === null) { return $this->__next1(); }
+        $r = $this->__b[$this->__i];
+        for (; $offset > 0; $offset--) { $r = $this->__next1(); }
+        for (; $offset < 0; $offset++) { $r = $this->__prev1(); }
+        return $r;
+    }
+    public function previous(): int { $this->__reset(); return $this->__prev1(); }
+    // utext_setNativeIndex on UTF-8: back to the start of the code point.
+    public function __adjust($off) {
+        $t = (string)$this->__text;
+        $n = strlen($t);
+        if ($off >= $n) { return $n; }
+        for ($k = 0; $k < 3 && $off > 0 && (ord($t[$off]) & 0xC0) === 0x80; $k++) { $off--; }
+        return $off;
+    }
+    public function __index($pos) { $j = array_search($pos, $this->__b, true); return $j === false ? -1 : $j; }
+    public function following(int $offset): int {
+        $this->__reset();
+        $n = strlen((string)$this->__text);
+        if ($this->__k !== 5) {
+            if ($offset >= $n) { $this->__i = count($this->__b) - 1; return self::DONE; }
+            if ($offset < 0) { $this->__i = 0; return 0; }
+        } elseif ($offset >= $n) { $this->__i = count($this->__b) - 1; $this->__last = -1; return self::DONE; }
+        $a = $this->__adjust(max(0, $offset));
+        foreach ($this->__b as $j => $p) {
+            if ($p > $a) { $this->__i = $j; $this->__last = $this->__cp[$j - 1] ?? -1; return $p; }
+        }
+        $this->__i = count($this->__b) - 1;
+        return self::DONE;
+    }
+    public function preceding(int $offset): int {
+        $this->__reset();
+        $n = strlen((string)$this->__text);
+        if ($offset > $n) {
+            if ($this->__k !== 5) { $this->__i = count($this->__b) - 1; return $this->__b[$this->__i]; }
+            $offset = $n;
+        }
+        $a = $this->__adjust(max(0, $offset));
+        for ($j = count($this->__b) - 1; $j >= 0; $j--) {
+            if ($this->__b[$j] < $a) { $this->__i = $j; $this->__last = $this->__cp[$j] ?? -1; return $this->__b[$j]; }
+        }
+        $this->__i = 0;
+        $this->__last = -1;
+        return self::DONE;
+    }
+    public function isBoundary(int $offset): bool {
+        $this->__reset();
+        $n = strlen((string)$this->__text);
+        if ($this->__k === 5) {
+            $a = $this->__adjust(min(max(0, $offset), $n));
+            $this->__i = max(0, $this->__index($a));
+            return $a === $offset;
+        }
+        if ($offset < 0) { $this->__i = 0; return false; }
+        if ($offset > $n) { $this->__i = count($this->__b) - 1; return false; }
+        $a = $this->__adjust($offset);
+        $j = $this->__index($a);
+        if ($j >= 0 && $a === $offset) { $this->__i = $j; return true; }
+        foreach ($this->__b as $k => $p) {
+            if ($p > $a) { $this->__i = $k; return false; }
+        }
+        $this->__i = count($this->__b) - 1;
+        return false;
+    }
+    public function getLocale(int $type): string|false {
+        $this->__reset();
+        if ($this->__k === 5) { return ''; }
+        // ext/intl reads Locale::getName(): the root locale is '', not 'root'.
+        $r = __brk(4, $this->__k, $this->__src, $type);
+        return ($r === false || $r === 'root') ? '' : $r;
+    }
+    public function getIterator(): Iterator { return InternalIterator::__make($this); }
+    public function getPartsIterator(int $type = IntlPartsIterator::KEY_SEQUENTIAL): IntlPartsIterator {
+        $this->__reset();
+        if ($type < 0 || $type > 2) {
+            throw new ValueError('IntlBreakIterator::getPartsIterator(): Argument #1 ($type) must be one of IntlPartsIterator::KEY_SEQUENTIAL, IntlPartsIterator::KEY_LEFT, or IntlPartsIterator::KEY_RIGHT');
+        }
+        return IntlPartsIterator::__make($this, $type);
+    }
+    public function getErrorCode(): int { __intl_err(0, ''); return $this->__ec; }
+    public function getErrorMessage(): string {
+        __intl_err(0, '');
+        return $this->__em === '' ? intl_error_name($this->__ec) : $this->__em . ': ' . intl_error_name($this->__ec);
+    }
+}
+
+class IntlRuleBasedBreakIterator extends IntlBreakIterator {
+    private static $__mk = false;
+
+    public static function __builtin() { self::$__mk = true; return new IntlRuleBasedBreakIterator(''); }
+    public function __construct(string $rules, bool $compiled = false) {
+        if (self::$__mk) { self::$__mk = false; return; }
+        __intl_err(0, '');
+        $fn = 'IntlRuleBasedBreakIterator::__construct';
+        $this->__k = $compiled ? 10 : 9;
+        $this->__src = $rules;
+        if (__brk(0, $this->__k, $rules) === false) {
+            $st = __intl_status();
+            if ($compiled) { $msg = 'unable to create instance from compiled rules'; }
+            elseif ($st === U_INVALID_CHAR_FOUND) { $msg = 'rules were not a valid UTF-8 string'; }
+            else { $msg = 'unable to create RuleBasedBreakIterator from rules (parse error on line ' . __intl_str() . ', offset ' . __intl_pos() . ')'; }
+            __intl_err($st, $fn . '(): ' . $msg);
+            throw new IntlException($fn . '(): ' . $msg);
+        }
+    }
+    public function getRules(): string|false {
+        $this->__reset();
+        $r = __brk(2, $this->__k, $this->__src);
+        return $r === false ? false : $r;
+    }
+    public function getBinaryRules(): string|false {
+        $this->__reset();
+        $r = __brk(3, $this->__k, $this->__src);
+        return $r === false ? false : $r;
+    }
+    public function getRuleStatus(): int {
+        $this->__reset();
+        $v = $this->__s[$this->__i] ?? [0];
+        return $v === [] ? 0 : max($v);
+    }
+    public function getRuleStatusVec(): array|false {
+        $this->__reset();
+        return $this->__s[$this->__i] ?? [0];
+    }
+}
+
+class IntlCodePointBreakIterator extends IntlBreakIterator {
+    public function getLastCodePoint(): int { $this->__reset(); return $this->__last; }
+}
+
+// PHP's generic iterator over an internal object's iteration (here: the
+// boundaries of a break iterator, rewound with first()).
+final class InternalIterator implements Iterator {
+    private $__bi = null;
+    private $__k = 0;
+    private $__cur = -1;
+    private function __construct() {}
+    public static function __make($bi) { $it = new InternalIterator(); $it->__bi = $bi; return $it; }
+    public function current(): mixed { return $this->__cur; }
+    public function key(): mixed { return $this->__k; }
+    public function next(): void { $this->__cur = $this->__bi->next(); $this->__k++; }
+    public function valid(): bool { return $this->__cur !== IntlBreakIterator::DONE; }
+    public function rewind(): void { $this->__cur = $this->__bi->first(); $this->__k = 0; }
+}
+
+class IntlIterator implements Iterator {
+    protected $__bi = null;
+    protected $__mode = 0;
+    protected $__k = 0;
+    protected $__l = 0;
+    protected $__r = -1;
+    public function current(): mixed { return substr((string)$this->__bi->getText(), $this->__l, $this->__r - $this->__l); }
+    public function key(): mixed { return $this->__mode === 1 ? $this->__l : ($this->__mode === 2 ? $this->__r : $this->__k); }
+    public function next(): void { $this->__l = $this->__r; $this->__r = $this->__bi->next(); $this->__k++; }
+    public function valid(): bool { return $this->__r !== IntlBreakIterator::DONE; }
+    public function rewind(): void { $this->__l = $this->__bi->first(); $this->__r = $this->__bi->next(); $this->__k = 0; }
+}
+
+class IntlPartsIterator extends IntlIterator {
+    const KEY_SEQUENTIAL = 0; const KEY_LEFT = 1; const KEY_RIGHT = 2;
+    public static function __make($bi, $mode) { $it = new IntlPartsIterator(); $it->__bi = $bi; $it->__mode = $mode; return $it; }
+    public function getBreakIterator(): IntlBreakIterator { return $this->__bi; }
+    public function getRuleStatus(): int { return $this->__bi->getRuleStatus(); }
+}

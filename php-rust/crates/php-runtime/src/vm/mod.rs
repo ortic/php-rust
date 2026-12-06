@@ -7813,12 +7813,14 @@ impl<'m> Vm<'m> {
                     }
                     // Opaque handle classes (GdImage) dump with no properties,
                     // like their internal counterparts: a synthetic empty
-                    // debug-info entry hides the prelude's `$__h`.
-                    if is_opaque_handle_class(o.borrow().class_name.as_bytes()) {
+                    // debug-info entry hides the prelude's `$__h` (unless the
+                    // class models ext's get_debug_info, e.g. break iterators).
+                    let has_debug = resolve_method_runtime(&self.classes, cid, b"__debugInfo").is_some();
+                    if !has_debug && is_opaque_handle_class(o.borrow().class_name.as_bytes()) {
                         map.insert(id, Zval::Array(Rc::new(PhpArray::new())));
                         continue;
                     }
-                    if resolve_method_runtime(&self.classes, cid, b"__debugInfo").is_some() {
+                    if has_debug {
                         let res = self.call_method_sync(v.clone(), b"__debugInfo", Vec::new())?;
                         if let Zval::Array(a) = &res {
                             for (_, val) in a.iter() {

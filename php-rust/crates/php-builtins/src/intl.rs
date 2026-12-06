@@ -15,7 +15,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use php_runtime::Ctx;
-use php_types::icuio::{self, Coll, DateFmt, MsgArg, MsgFmt, Spoof, LocPart, NumArg, NumFmt, Trans, UErrorCode};
+use php_types::icuio::{self, Brk, BrkSpec, Coll, DateFmt, MsgArg, MsgFmt, Spoof, LocPart, NumArg, NumFmt, Trans, UErrorCode};
 use php_types::{convert, PhpArray, PhpError, PhpStr, Zval};
 
 enum Native {
@@ -851,4 +851,82 @@ pub fn msgfmt(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
             Ok(ok_or_false(r.map(|_| Zval::Bool(true))))
         }
     }
+}
+
+// ----------------------------- break iterators -----------------------------
+
+/// UTF-8 code point starts as ext/intl's CodePointBreakIterator walks its
+/// UText: each ill-formed sequence (maximal subpart) is one U+FFFD.
+fn code_points(b: &[u8]) -> (Vec<i64>, Vec<i64>) {
+    let (mut pos, mut cps) = (vec![0i64], Vec::new());
+    let mut i = 0;
+    while i < b.len() {
+        let (cp, len) = match std::str::from_utf8(&b[i..]) {
+            Ok(t) => t.chars().next().map(|c| (c as i64, c.len_utf8())).unwrap_or((0xFFFD, 1)),
+            Err(e) if e.valid_up_to() > 0 => {
+                let c = std::str::from_utf8(&b[i..i + e.valid_up_to()]).unwrap_or("").chars().next().unwrap_or('\u{FFFD}');
+                (c as i64, c.len_utf8())
+            }
+            Err(e) => (0xFFFD, e.error_len().unwrap_or(b.len() - i)),
+        };
+        i += len;
+        pos.push(i as i64);
+        cps.push(cp);
+    }
+    (pos, cps)
+}
+fn spec_open(args: &[Zval], ctx: &mut Ctx) -> Result<Brk, (UErrorCode, i32, i32)> {
+    let kind = arg_long(args, ctx, 1) as i32;
+    let src = arg_bytes(args, ctx, 2);
+    match kind {
+        9 => {
+            let r = icuio::to_u16(&src).map_err(|st| (st, -1, -1))?;
+            Brk::open(BrkSpec::Rules(&r))
+        }
+        10 => Brk::open(BrkSpec::Binary(&src)),
+        _ => Brk::open(BrkSpec::Builtin(kind, &src)),
+    }
+}
+/// `__brk($op, $kind, $src, $a)`: kind is a UBreakIteratorType (0..4) with
+/// $src the locale, 9 rule source, 10 binary rules, 5 code points.
+/// op 0 validate → true | false (status; parse line in `__intl_str()`,
+/// offset in `__intl_pos()`); 1 boundaries of text $a → [positions,
+/// status vectors | code points]; 2 rules; 3 binary rules; 4 locale ($a type).
+pub fn brk(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let op = arg_long(args, ctx, 0);
+    if op == 1 && arg_long(args, ctx, 1) == 5 {
+        let (pos, cps) = code_points(&arg_bytes(args, ctx, 3));
+        return Ok(list(vec![
+            list(pos.into_iter().map(Zval::Long).collect()),
+            list(cps.into_iter().map(Zval::Long).collect()),
+        ]));
+    }
+    let mut b = match spec_open(args, ctx) {
+        Ok(b) => b,
+        Err((st, line, off)) => {
+            POS.with(|p| p.set(off as i64));
+            LAST_STR.with(|s| *s.borrow_mut() = line.to_string().into_bytes());
+            return Ok(ok_or_false(Err(st)));
+        }
+    };
+    Ok(ok_or_false(match op {
+        0 => Ok(Zval::Bool(true)),
+        1 => {
+            let text = arg_bytes(args, ctx, 3);
+            b.boundaries(&text).map(|v| {
+                let (mut pos, mut sts) = (Vec::new(), Vec::new());
+                for (p, s) in v {
+                    pos.push(Zval::Long(p as i64));
+                    sts.push(list(s.into_iter().map(|x| Zval::Long(x as i64)).collect()));
+                }
+                list(vec![list(pos), list(sts)])
+            })
+        }
+        2 => b.rules().map(str_z),
+        3 => b.binary_rules().map(str_z),
+        _ => {
+            let ty = arg_long(args, ctx, 3) as i32;
+            b.locale(ty).map(str_z)
+        }
+    }))
 }

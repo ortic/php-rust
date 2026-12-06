@@ -10,6 +10,7 @@
 #include <unicode/fmtable.h>
 #include <unicode/messagepattern.h>
 #include <unicode/msgfmt.h>
+#include <unicode/rbbi.h>
 #include <unicode/timezone.h>
 
 using namespace icu;
@@ -187,6 +188,16 @@ void phpr_msg_set_tz(void *m, const UChar *id, int32_t len) {
         DateFormat *df = dynamic_cast<DateFormat *>(const_cast<Format *>(f[k]));
         if (df != nullptr) df->setTimeZone(*tz);
     }
+}
+
+// IntlRuleBasedBreakIterator::getRules(): the C API has no accessor.
+int32_t phpr_brk_rules(void *bi, UChar *out, int32_t cap, UErrorCode *st) {
+    auto *rb = dynamic_cast<RuleBasedBreakIterator *>(reinterpret_cast<BreakIterator *>(bi));
+    if (rb == nullptr) {
+        *st = U_UNSUPPORTED_ERROR;
+        return 0;
+    }
+    return rb->getRules().extract(out, cap, *st);
 }
 
 } // extern "C"
