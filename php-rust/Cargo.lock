@@ -1991,6 +1991,7 @@ dependencies = [
 name = "php-types"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "libc",
  "libz-sys",
  "rustc-hash",

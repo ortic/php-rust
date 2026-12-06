@@ -1081,3 +1081,162 @@ impl Drop for Spoof {
         unsafe { sys::uspoof_close(self.0) }
     }
 }
+
+// ---------------------------- MessageFormatter ----------------------------
+
+#[repr(C)]
+struct PhprMsgArg {
+    kind: i32,
+    d: f64,
+    i: i64,
+    s: *const u16,
+    slen: i32,
+}
+
+// The C++ shim (src/icu_msg.cpp, built by build.rs): unversioned names.
+unsafe extern "C" {
+    fn phpr_msg_open(pat: *const u16, len: i32, loc: *const c_char, st: *mut UErrorCode) -> *mut c_void;
+    fn phpr_msg_close(m: *mut c_void);
+    fn phpr_msg_clone(m: *const c_void) -> *mut c_void;
+    fn phpr_msg_apply(m: *mut c_void, pat: *const u16, len: i32, line: *mut i32, off: *mut i32, st: *mut UErrorCode);
+    fn phpr_msg_locale(m: *const c_void) -> *const c_char;
+    fn phpr_msg_args(m: *const c_void, names: *mut u16, cap: i32, used: *mut i32, kinds: *mut i32, maxn: i32, st: *mut UErrorCode) -> i32;
+    fn phpr_msg_format(m: *const c_void, names: *const u16, nl: i32, a: *const PhprMsgArg, n: i32, out: *mut u16, cap: i32, st: *mut UErrorCode) -> i32;
+    fn phpr_msg_parse(m: *const c_void, t: *const u16, len: i32, count: *mut i32, st: *mut UErrorCode) -> *mut PhprMsgArg;
+    fn phpr_msg_parse_free(a: *mut PhprMsgArg, n: i32);
+    fn phpr_msg_set_tz(m: *mut c_void, id: *const u16, len: i32);
+}
+
+/// A MessageFormat argument or parse result (kinds of the C++ shim).
+pub enum MsgArg {
+    Str(Vec<u16>),
+    Double(f64),
+    Int32(i32),
+    Int64(i64),
+    /// UDate millis.
+    Date(f64),
+}
+
+/// An owned `icu::MessageFormat*`.
+pub struct MsgFmt(*mut c_void);
+
+impl MsgFmt {
+    pub fn open(pattern: &[u16], locale: &[u8]) -> Result<(MsgFmt, UErrorCode), UErrorCode> {
+        let l = cstr(locale);
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: slices valid for the call; the shim copies them.
+        let m = unsafe { phpr_msg_open(pattern.as_ptr(), pattern.len() as i32, l.as_ptr(), &mut st) };
+        if st > 0 || m.is_null() {
+            return Err(st.max(U_ILLEGAL_ARGUMENT_ERROR));
+        }
+        Ok((MsgFmt(m), st))
+    }
+    pub fn try_clone(&self) -> Result<MsgFmt, UErrorCode> {
+        // SAFETY: live formatter.
+        let m = unsafe { phpr_msg_clone(self.0) };
+        if m.is_null() { Err(U_ILLEGAL_ARGUMENT_ERROR) } else { Ok(MsgFmt(m)) }
+    }
+    /// `applyPattern`; `Err((status, line, offset))`.
+    pub fn apply(&mut self, pattern: &[u16]) -> Result<(), (UErrorCode, i32, i32)> {
+        let (mut line, mut off, mut st) = (0, 0, U_ZERO_ERROR);
+        // SAFETY: live formatter, valid slice.
+        unsafe { phpr_msg_apply(self.0, pattern.as_ptr(), pattern.len() as i32, &mut line, &mut off, &mut st) };
+        if st > 0 { Err((st, line, off)) } else { Ok(()) }
+    }
+    pub fn locale(&self) -> Vec<u8> {
+        // SAFETY: the name is owned by the formatter's Locale.
+        static_cstr(unsafe { phpr_msg_locale(self.0) })
+    }
+    /// The pattern's arguments: (name, kind) in first-occurrence order.
+    pub fn arg_kinds(&self) -> Result<Vec<(Vec<u8>, i32)>, UErrorCode> {
+        let (mut cap, mut maxn) = (1024usize, 64usize);
+        loop {
+            let mut names = vec![0u16; cap];
+            let mut kinds = vec![0i32; maxn];
+            let (mut used, mut st) = (0i32, U_ZERO_ERROR);
+            // SAFETY: sized buffers; the shim reports overflow as -1.
+            let n = unsafe {
+                phpr_msg_args(self.0, names.as_mut_ptr(), cap as i32, &mut used, kinds.as_mut_ptr(), maxn as i32, &mut st)
+            };
+            if st > 0 {
+                return Err(st);
+            }
+            if n < 0 {
+                cap *= 4;
+                maxn *= 4;
+                continue;
+            }
+            let mut out = Vec::new();
+            let mut it = names[..used as usize].split(|&u| u == 0);
+            for k in kinds.iter().take(n as usize) {
+                out.push((from_u16(it.next().unwrap_or(&[])), *k));
+            }
+            return Ok(out);
+        }
+    }
+    pub fn format(&self, names: &[Vec<u16>], args: &[MsgArg]) -> Result<Vec<u8>, UErrorCode> {
+        let mut joined: Vec<u16> = Vec::new();
+        for n in names {
+            joined.extend_from_slice(n);
+            joined.push(0);
+        }
+        let raw: Vec<PhprMsgArg> = args
+            .iter()
+            .map(|a| {
+                let mut r = PhprMsgArg { kind: 0, d: 0.0, i: 0, s: std::ptr::null(), slen: 0 };
+                match a {
+                    MsgArg::Str(s) => {
+                        r.s = s.as_ptr();
+                        r.slen = s.len() as i32;
+                    }
+                    MsgArg::Double(d) => (r.kind, r.d) = (1, *d),
+                    MsgArg::Int32(i) => (r.kind, r.i) = (2, *i as i64),
+                    MsgArg::Int64(i) => (r.kind, r.i) = (3, *i),
+                    MsgArg::Date(d) => (r.kind, r.d) = (4, *d),
+                }
+                r
+            })
+            .collect();
+        let m = self.0;
+        // SAFETY: names/args (and their strings) outlive the call.
+        fill_u16(|out, cap, st| unsafe {
+            phpr_msg_format(m, joined.as_ptr(), joined.len() as i32, raw.as_ptr(), raw.len() as i32, out, cap, st)
+        })
+        .map(|u| from_u16(&u))
+    }
+    pub fn parse(&self, text: &[u16]) -> Result<Vec<MsgArg>, UErrorCode> {
+        let (mut n, mut st) = (0i32, U_ZERO_ERROR);
+        // SAFETY: live formatter; the result array is freed below.
+        let p = unsafe { phpr_msg_parse(self.0, text.as_ptr(), text.len() as i32, &mut n, &mut st) };
+        if st > 0 || p.is_null() {
+            return Err(st.max(U_ILLEGAL_ARGUMENT_ERROR));
+        }
+        // SAFETY: the shim returned `n` initialised entries.
+        let items = unsafe { std::slice::from_raw_parts(p, n.max(0) as usize) };
+        let out = items
+            .iter()
+            .map(|a| match a.kind {
+                1 => MsgArg::Double(a.d),
+                2 => MsgArg::Int32(a.i as i32),
+                3 => MsgArg::Int64(a.i),
+                4 => MsgArg::Date(a.d),
+                // SAFETY: kind 0 carries a shim-owned UTF-16 buffer of slen.
+                _ => MsgArg::Str(unsafe { std::slice::from_raw_parts(a.s, a.slen.max(0) as usize) }.to_vec()),
+            })
+            .collect();
+        // SAFETY: freed exactly once, by the shim that allocated it.
+        unsafe { phpr_msg_parse_free(p, n) };
+        Ok(out)
+    }
+    pub fn set_tz(&mut self, id: &[u16]) {
+        // SAFETY: live formatter, valid slice.
+        unsafe { phpr_msg_set_tz(self.0, id.as_ptr(), id.len() as i32) }
+    }
+}
+
+impl Drop for MsgFmt {
+    fn drop(&mut self) {
+        // SAFETY: owned pointer from the shim, deleted exactly once.
+        unsafe { phpr_msg_close(self.0) }
+    }
+}

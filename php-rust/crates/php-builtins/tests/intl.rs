@@ -501,3 +501,142 @@ int(0)
 bool(true)
 "##);
 }
+
+#[test]
+fn message_formatter() {
+    let out = run(r##"
+date_default_timezone_set('Europe/Zurich');
+$m = new MessageFormatter('en_US', '{0} has {1, number} files, {2, number, integer} new; {3}');
+var_dump($m, $m->format([ 'Ann', 1234.5, 3.7, 1234.5 ]), $m->getPattern(), $m->getLocale());
+var_dump(MessageFormatter::formatMessage('en', '{n, plural, =0{none} one{# file} other{# files}} for {who}', ['n' => 3, 'who' => 'Bob']));
+var_dump(msgfmt_format_message('de', '{g, select, female{sie} male{er} other{es}} am {d, date, long} um {d, time, short}', ['g' => 'female', 'd' => 0]));
+var_dump(msgfmt_format_message('en', '{0, selectordinal, one{#st} two{#nd} few{#rd} other{#th}} {1, spellout} {2, number, percent} {3, number, currency}', [22, 42, 0.25, 9.5]));
+var_dump(msgfmt_format_message('fr', "It''s '{'quoted'}' {0}", [true]), msgfmt_format_message('en', '{0} {1} {2}', [null, 3, 'z']));
+var_dump(msgfmt_format_message('en', '{0, date}', [new DateTime('2024-03-05 14:00', new DateTimeZone('UTC'))]), msgfmt_format_message('en', '{0, number}', ['12abc']));
+var_dump(msgfmt_format_message('en', '{0} {x}', [1, 'x' => 2]), intl_get_error_message());
+var_dump(msgfmt_format_message('en', '{0', [1]), intl_get_error_message());
+try { new MessageFormatter('en', '{0'); } catch (Throwable $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; }
+var_dump(MessageFormatter::create('en', '{0'), intl_get_error_message());
+var_dump($m->format(['a']), $m->getErrorMessage());
+var_dump($m->format([[1]]), $m->getErrorMessage());
+$p = new MessageFormatter('en', '{0} is {1, number} at {2, number, integer}'); var_dump($p->parse('x is 1,234.5 at 7'), $p->parse('nope'), $p->getErrorMessage(), msgfmt_parse_message('en', '{0, date, short}', '3/5/24'));
+var_dump($p->setPattern('{a} & {b}'), $p->getPattern(), $p->format(['a' => 1, 'b' => 2.5]), $p->format(['b' => 'B']), $p->setPattern('{'), $p->getErrorMessage());
+$c = clone $p; var_dump($c->format(['a' => 'x', 'b' => 'y']));
+"##);
+    assert_eq!(out, r##"object(MessageFormatter)#1 (0) {
+}
+string(36) "Ann has 1,234.5 files, 3 new; 1234.5"
+string(56) "{0} has {1, number} files, {2, number, integer} new; {3}"
+string(5) "en_US"
+string(15) "3 files for Bob"
+string(30) "sie am 1. Januar 1970 um 01:00"
+string(25) "22nd forty-two 25% ¤9.50"
+string(15) "It's {quoted} 1"
+string(4) " 3 z"
+string(11) "Mar 5, 2024"
+string(2) "12"
+string(3) "1 2"
+string(12) "U_ZERO_ERROR"
+bool(false)
+string(72) "msgfmt_format_message(): Creating message formatter failed: U_ZERO_ERROR"
+IntlException: MessageFormatter::__construct(): message formatter creation failed
+NULL
+string(81) "MessageFormatter::create(): message formatter creation failed: U_UNMATCHED_BRACES"
+string(29) "a has {1} files, {2} new; {3}"
+string(12) "U_ZERO_ERROR"
+
+Warning: Array to string conversion in intl.php on line 15
+string(33) "Array has {1} files, {2} new; {3}"
+string(12) "U_ZERO_ERROR"
+array(3) {
+  [0]=>
+  string(1) "x"
+  [1]=>
+  float(1234.5)
+  [2]=>
+  int(7)
+}
+bool(false)
+string(64) "MessageFormatter::parse(): Parsing failed: U_MESSAGE_PARSE_ERROR"
+array(1) {
+  [0]=>
+  float(1709596800)
+}
+bool(true)
+string(9) "{a} & {b}"
+string(7) "1 & 2.5"
+string(7) "{a} & B"
+bool(false)
+string(98) "MessageFormatter::setPattern(): Error setting symbol value at line 0, offset 0: U_UNMATCHED_BRACES"
+string(4) "{}{}"
+"##);
+}
+
+#[test]
+fn message_formatter_quirks() {
+    let out = run(r##"
+date_default_timezone_set('Europe/Zurich');
+var_dump(msgfmt_format_message("en", "{x, number, integer}", ['x' => PHP_INT_MAX]), intl_get_error_message(), msgfmt_format_message("en", "{0, number, integer}", [PHP_INT_MAX]), intl_get_error_message());
+var_dump(msgfmt_format_message("en", "{x, number, integer} {y, number, integer}", ['x' => 3.9, 'y' => "7"]));
+numfmt_create('en', 999); var_dump(intl_get_error_code(), msgfmt_format_message('en', '{0', [1]), intl_get_error_code(), intl_get_error_message());
+foreach (['{0,foo}', '{0, number, #.#.#}', "{0, plural, one{x}}", "{a} {a, number}", ''] as $pat) {
+  var_dump(msgfmt_create('en', $pat), intl_get_error_code(), intl_get_error_message());
+  try { new MessageFormatter('en', $pat); echo "ok\n"; } catch (Throwable $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; }
+}
+var_dump(msgfmt_format_message('en', '{a} {b}', ['a' => [1], 'b' => 2]), intl_get_error_message());
+var_dump(msgfmt_format_message('en', '{a}', ['a' => 1, 'zz' => [1]]), intl_get_error_message());
+$m = new MessageFormatter('en', '{0} {1, number}'); var_dump($m->format(['x', 'y' => 3]), $m->format([1 => 2.5, 0 => 'a']));
+var_dump(MessageFormatter::parseMessage('en', '{a} {b, number}', 'x 5'), intl_get_error_message());
+var_dump(msgfmt_format_message('xx', '{0}', [1]), msgfmt_format_message('', '{0, number}', [1234.5]));
+var_dump(msgfmt_format_message('en', '{0, time, short} {0, date, ::yMMMd}', [new DateTimeImmutable('2024-01-02 03:04', new DateTimeZone('Asia/Tokyo'))]));
+var_dump(msgfmt_format_message('en', '{0,number,integer}', ['abc']), msgfmt_format_message('en', '{0,number}', [true]), msgfmt_format_message('en', '{0,number}', [null]), intl_get_error_message());
+"##);
+    assert_eq!(out, r##"string(25) "9,223,372,036,854,776,000"
+string(12) "U_ZERO_ERROR"
+bool(false)
+string(126) "msgfmt_format_message(): Found PHP integer with absolute value too large for 32 bit integer argument: U_ILLEGAL_ARGUMENT_ERROR"
+string(3) "4 7"
+int(16)
+bool(false)
+int(16)
+string(79) "msgfmt_format_message(): Creating message formatter failed: U_UNSUPPORTED_ERROR"
+NULL
+int(1)
+string(76) "msgfmt_create(): message formatter creation failed: U_ILLEGAL_ARGUMENT_ERROR"
+IntlException: MessageFormatter::__construct(): message formatter creation failed
+NULL
+int(65555)
+string(70) "msgfmt_create(): message formatter creation failed: U_UNQUOTED_SPECIAL"
+IntlException: MessageFormatter::__construct(): message formatter creation failed
+NULL
+int(65807)
+string(77) "msgfmt_create(): message formatter creation failed: U_DEFAULT_KEYWORD_MISSING"
+IntlException: MessageFormatter::__construct(): message formatter creation failed
+object(MessageFormatter)#3 (0) {
+}
+int(-127)
+string(23) "U_USING_DEFAULT_WARNING"
+ok
+NULL
+int(1)
+string(76) "msgfmt_create(): message formatter creation failed: U_ILLEGAL_ARGUMENT_ERROR"
+IntlException: MessageFormatter::__construct(): message formatter creation failed
+
+Warning: Array to string conversion in intl.php on line 10
+string(7) "Array 2"
+string(80) "MessageFormatter::__construct(): message formatter creation failed: U_ZERO_ERROR"
+bool(false)
+string(133) "msgfmt_format_message(): No strategy to convert the value given for the argument with key 'zz' is available: U_ILLEGAL_ARGUMENT_ERROR"
+string(5) "x {1}"
+string(5) "a 2.5"
+bool(false)
+string(74) "MessageFormatter::parseMessage(): Parsing failed: U_ARGUMENT_TYPE_MISMATCH"
+string(1) "1"
+string(6) "1234.5"
+string(21) "7:04 PM Jan 1, 2024"
+string(1) "0"
+string(1) "1"
+string(1) "0"
+string(62) "MessageFormatter::parseMessage(): Parsing failed: U_ZERO_ERROR"
+"##);
+}

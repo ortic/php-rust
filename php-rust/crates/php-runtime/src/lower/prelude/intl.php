@@ -7,7 +7,7 @@
 // except getErrorCode/getErrorMessage, the object's; a failure sets both to
 // "<fn>(): <text>" + the ICU code. The `__*` helper methods take the calling
 // function's name so the procedural twins report under their own name.
-// Not modelled yet: MessageFormatter, IntlCalendar/IntlTimeZone
+// Not modelled yet: IntlCalendar/IntlTimeZone
 // (and the IntlDateFormatter methods that return them), BreakIterator,
 // ResourceBundle.
 
@@ -1291,3 +1291,166 @@ class Spoofchecker {
         }
     }
 }
+
+// MessageFormatter over icu::MessageFormat (the C++ shim behind __msgfmt).
+// Argument conversion follows msgformat_helpers.cpp: the kind each argument
+// takes comes from the pattern (0 string, 1 double, 2 int32, 4 date);
+// arguments the pattern does not use pass through by PHP type. The static
+// formatMessage/parseMessage keep ext/intl's global-error quirk: a creation
+// failure replaces only the message, success clears only the code.
+class MessageFormatter {
+    private $__h = 0;
+    private $__ec = 0;
+    private $__em = '';
+    private $__pat = '';
+    private $__kinds = null;
+    private $__tz = false;
+    private static $__quiet = null;
+
+    public function __construct(string $locale, string $pattern) {
+        $fn = self::$__quiet ?? 'MessageFormatter::__construct';
+        $quiet = self::$__quiet !== null;
+        self::$__quiet = null;
+        __intl_err(0, '');
+        $h = $pattern === '' ? 0 : __msgfmt(0, 0, $pattern, $locale === '' ? Locale::__default() : $locale);
+        $st = $pattern === '' ? U_ILLEGAL_ARGUMENT_ERROR : __intl_status();
+        if ($h === 0) {
+            $msg = $st === U_INVALID_CHAR_FOUND ? 'error converting pattern to UTF-16' : 'message formatter creation failed';
+            __intl_err($st, $fn . '(): ' . $msg);
+            if (!$quiet) { throw new IntlException($fn . '(): ' . $msg); }
+            return;
+        }
+        $this->__h = $h;
+        $this->__pat = $pattern;
+        $this->__ec = $st;
+        if ($st !== 0) { __intl_err($st, ''); }
+    }
+    public function __destruct() { if ($this->__h !== 0) { __intl_free($this->__h); } }
+    public function __clone() {
+        $this->__h = __intl_clone($this->__h);
+        if ($this->__h === 0) { throw new Error('Cannot clone object of class MessageFormatter'); }
+    }
+    public static function create(string $locale, string $pattern): ?MessageFormatter {
+        return self::__create('MessageFormatter::create', $locale, $pattern);
+    }
+    public static function __create($fn, $locale, $pattern) {
+        self::$__quiet = $fn;
+        $m = new MessageFormatter($locale, $pattern);
+        return $m->__h === 0 ? null : $m;
+    }
+    public function __reset() { $this->__ec = 0; $this->__em = ''; __intl_err(0, ''); }
+    public function __fail($fn, $msg, $code = null) {
+        $this->__ec = $code ?? __intl_status();
+        $this->__em = $fn . '(): ' . $msg;
+        __intl_err($this->__ec, $this->__em);
+        return false;
+    }
+
+    public function format(array $values): string|false { return $this->__format('MessageFormatter::format', $values); }
+    public function __format($fn, $values) {
+        $this->__reset();
+        return $this->__doFormat($fn, $values);
+    }
+    public function __doFormat($fn, $values) {
+        if ($this->__kinds === null) {
+            $this->__kinds = [];
+            foreach (__msgfmt(1, $this->__h) ?: [] as [$n, $k]) { $this->__kinds[$n] = $k; }
+        }
+        if (!$this->__tz) { __msgfmt(6, $this->__h, date_default_timezone_get()); $this->__tz = true; }
+        $names = []; $vals = [];
+        foreach ($values as $key => $v) {
+            $key = (string)$key;
+            $kind = $this->__kinds[$key] ?? null;
+            if ($kind === null) {
+                if (is_float($v)) { $c = [1, $v]; }
+                elseif (is_int($v) || is_bool($v) || $v === null) { $c = [3, (int)$v]; }
+                elseif (is_string($v) || is_object($v)) { $c = [0, (string)$v]; }
+                else { return $this->__fail($fn, "No strategy to convert the value given for the argument with key '" . $key . "' is available", U_ILLEGAL_ARGUMENT_ERROR); }
+            } elseif ($kind === 0) {
+                if (is_array($v)) { __warning_from_caller('Array to string conversion'); $v = 'Array'; }
+                $c = [0, (string)$v];
+            } elseif ($kind === 1) {
+                $c = [1, is_float($v) ? $v : (float)$v];
+            } elseif ($kind === 2) {
+                if (!is_int($v) && !is_float($v)) { $v = (is_string($v) && is_numeric($v)) ? $v + 0 : (int)$v; }
+                if ($v > 2147483647 || $v < -2147483648) {
+                    return $this->__fail($fn, 'Found PHP ' . (is_int($v) ? 'integer' : 'float') . ' with absolute value too large for 32 bit integer argument', U_ILLEGAL_ARGUMENT_ERROR);
+                }
+                $c = [2, (int)$v];
+            } else {
+                if (is_int($v) || is_float($v)) { $ms = $v * 1000.0; }
+                elseif (is_string($v) && is_numeric($v)) { $ms = ($v + 0) * 1000.0; }
+                elseif ($v instanceof DateTimeInterface) { $ms = $v->getTimestamp() * 1000.0 + ((int)$v->format('u')) / 1000; }
+                else { return $this->__fail($fn, "The argument for key '" . $key . "' cannot be used as a date or time", U_ILLEGAL_ARGUMENT_ERROR); }
+                $c = [4, $ms];
+            }
+            $names[] = $key;
+            $vals[] = $c;
+        }
+        $r = __msgfmt(2, $this->__h, $names, $vals);
+        return $r === false ? $this->__fail($fn, 'Call to ICU MessageFormat::format() has failed') : $r;
+    }
+    public static function formatMessage(string $locale, string $pattern, array $values): string|false {
+        return self::__formatMessage('MessageFormatter::formatMessage', $locale, $pattern, $values);
+    }
+    public static function __formatMessage($fn, $locale, $pattern, $values) {
+        [$code, $msg] = __intl_err_get();
+        $m = self::__create($fn, $locale, $pattern);
+        if ($m === null) { __intl_err($code, $fn . '(): Creating message formatter failed'); return false; }
+        __intl_err($code, $msg);
+        $r = $m->__doFormat($fn, $values);
+        if ($r !== false) { __intl_err(0, null); }
+        return $r;
+    }
+    public function parse(string $string): array|false { return $this->__parse('MessageFormatter::parse', $string); }
+    public function __parse($fn, $string) {
+        $this->__reset();
+        $r = __msgfmt(3, $this->__h, $string);
+        return $r === false ? $this->__fail($fn, 'Parsing failed') : $r;
+    }
+    public static function parseMessage(string $locale, string $pattern, string $message): array|false {
+        return self::__parseMessage('MessageFormatter::parseMessage', $locale, $pattern, $message);
+    }
+    public static function __parseMessage($fn, $locale, $pattern, $message) {
+        [$code, $msg] = __intl_err_get();
+        $m = self::__create($fn, $locale, $pattern);
+        if ($m === null) { __intl_err($code, $fn . '(): Creating message formatter failed'); return false; }
+        __intl_err($code, $msg);
+        $r = __msgfmt(3, $m->__h, $message);
+        if ($r === false) { return $m->__fail($fn, 'Parsing failed'); }
+        __intl_err(0, null);
+        return $r;
+    }
+    public function setPattern(string $pattern): bool { return $this->__setPattern('MessageFormatter::setPattern', $pattern); }
+    public function __setPattern($fn, $pattern) {
+        $this->__reset();
+        $r = __msgfmt(4, $this->__h, $pattern);
+        if (is_array($r)) { return $this->__fail($fn, 'Error setting symbol value at line ' . $r[0] . ', offset ' . $r[1]); }
+        if ($r === false) { return $this->__fail($fn, 'Error converting pattern to UTF-16'); }
+        $this->__pat = $pattern;
+        $this->__kinds = null;
+        return true;
+    }
+    public function getPattern(): string|false { $this->__reset(); return $this->__pat; }
+    public function getLocale(): string { $this->__reset(); return __msgfmt(5, $this->__h); }
+    public function getErrorCode(): int { __intl_err(0, ''); return $this->__ec; }
+    public function getErrorMessage(): string {
+        __intl_err(0, '');
+        return $this->__em === '' ? intl_error_name($this->__ec) : $this->__em . ': ' . intl_error_name($this->__ec);
+    }
+}
+
+function msgfmt_create(string $locale, string $pattern): ?MessageFormatter { return MessageFormatter::__create('msgfmt_create', $locale, $pattern); }
+function msgfmt_format(MessageFormatter $formatter, array $values): string|false { return $formatter->__format('msgfmt_format', $values); }
+function msgfmt_format_message(string $locale, string $pattern, array $values): string|false {
+    return MessageFormatter::__formatMessage('msgfmt_format_message', $locale, $pattern, $values);
+}
+function msgfmt_parse(MessageFormatter $formatter, string $string): array|false { return $formatter->__parse('msgfmt_parse', $string); }
+function msgfmt_parse_message(string $locale, string $pattern, string $message): array|false {
+    return MessageFormatter::__parseMessage('msgfmt_parse_message', $locale, $pattern, $message);
+}
+function msgfmt_set_pattern(MessageFormatter $formatter, string $pattern): bool { return $formatter->__setPattern('msgfmt_set_pattern', $pattern); }
+function msgfmt_get_pattern(MessageFormatter $formatter): string|false { return $formatter->getPattern(); }
+function msgfmt_get_locale(MessageFormatter $formatter): string { return $formatter->getLocale(); }
+function msgfmt_get_error_code(MessageFormatter $formatter): int { return $formatter->getErrorCode(); }
+function msgfmt_get_error_message(MessageFormatter $formatter): string { return $formatter->getErrorMessage(); }

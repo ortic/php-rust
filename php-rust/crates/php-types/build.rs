@@ -48,6 +48,13 @@ fn main() {
     println!("cargo:rustc-env=PHPR_ICU_VERSION={icu_version}");
     println!("cargo:rerun-if-env-changed=PHPR_ICU_VERSION");
     println!("cargo:rerun-if-env-changed=PHPR_ICU_RENAMING");
+    let mut cpp = cc::Build::new();
+    cpp.cpp(true).file("src/icu_msg.cpp").flag_if_supported("-std=c++17").warnings(false);
+    if let Some(dir) = icu_dir_include() {
+        cpp.include(dir);
+    }
+    cpp.compile("phpr_icu_msg");
+    println!("cargo:rerun-if-changed=src/icu_msg.cpp");
     println!("cargo:rustc-link-lib=dylib=icui18n");
     println!("cargo:rustc-link-lib=dylib=icuuc");
     println!("cargo:rerun-if-changed=build.rs");
@@ -110,4 +117,15 @@ fn libxml_uses_new_xpath_names() -> bool {
         return (major, minor) >= (2, 12);
     }
     false
+}
+
+/// The Homebrew icu4c keg's headers on macOS (Linux: the system include path).
+fn icu_dir_include() -> Option<String> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    ["/opt/homebrew/opt/icu4c/include", "/usr/local/opt/icu4c/include"]
+        .iter()
+        .find(|d| std::path::Path::new(d).is_dir())
+        .map(|d| d.to_string())
 }

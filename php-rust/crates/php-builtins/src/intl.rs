@@ -15,7 +15,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use php_runtime::Ctx;
-use php_types::icuio::{self, Coll, DateFmt, Spoof, LocPart, NumArg, NumFmt, Trans, UErrorCode};
+use php_types::icuio::{self, Coll, DateFmt, MsgArg, MsgFmt, Spoof, LocPart, NumArg, NumFmt, Trans, UErrorCode};
 use php_types::{convert, PhpArray, PhpError, PhpStr, Zval};
 
 enum Native {
@@ -24,6 +24,7 @@ enum Native {
     Trans(Trans),
     Date(DateFmt),
     Spoof(Spoof),
+    Msg(MsgFmt),
 }
 
 thread_local! {
@@ -221,6 +222,7 @@ pub fn intl_clone(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
         Some(Native::Trans(t)) => t.try_clone().map(Native::Trans),
         Some(Native::Date(d)) => d.try_clone().map(Native::Date),
         Some(Native::Spoof(d)) => d.try_clone().map(Native::Spoof),
+        Some(Native::Msg(d)) => d.try_clone().map(Native::Msg),
         // Collator is uncloneable in PHP (the prelude never asks).
         _ => Err(icuio::U_ILLEGAL_ARGUMENT_ERROR),
     });
@@ -748,4 +750,105 @@ fn with_spoof<R>(h: i64, f: impl FnOnce(&mut Spoof) -> Result<R, UErrorCode>) ->
         Some(Native::Spoof(n)) => f(n),
         _ => Err(icuio::U_ILLEGAL_ARGUMENT_ERROR),
     })
+}
+
+// ---------------------------- MessageFormatter ----------------------------
+
+fn with_msg<R>(h: i64, f: impl FnOnce(&mut MsgFmt) -> Result<R, UErrorCode>) -> Result<R, UErrorCode> {
+    TABLE.with(|t| match t.borrow_mut().get_mut(&h) {
+        Some(Native::Msg(n)) => f(n),
+        _ => Err(icuio::U_ILLEGAL_ARGUMENT_ERROR),
+    })
+}
+fn list(items: Vec<Zval>) -> Zval {
+    let mut a = PhpArray::new();
+    for v in items {
+        let _ = a.append(v);
+    }
+    Zval::Array(std::rc::Rc::new(a))
+}
+/// `__msgfmt($op, $h, $a, $b)`: 0 open($a pattern, $b locale) → handle | 0;
+/// 1 arg kinds → list of [name, kind]; 2 format($a names, $b list of
+/// [kind, value]) → string | false; 3 parse($a) → list | false (dates as
+/// float seconds); 4 applyPattern($a) → true | [line, offset] | false;
+/// 5 locale; 6 set the date subformats' zone to $a.
+pub fn msgfmt(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let op = arg_long(args, ctx, 0);
+    let h = arg_long(args, ctx, 1);
+    match op {
+        0 => {
+            let loc = arg_bytes(args, ctx, 3);
+            let r = u16_arg(args, ctx, 2).and_then(|p| MsgFmt::open(&p, &loc));
+            Ok(match r {
+                Ok((m, st)) => {
+                    set_status(st);
+                    Zval::Long(insert(Native::Msg(m)))
+                }
+                Err(st) => {
+                    set_status(st);
+                    Zval::Long(0)
+                }
+            })
+        }
+        1 => Ok(ok_or_false(with_msg(h, |m| m.arg_kinds()).map(|v| {
+            list(v.into_iter().map(|(n, k)| list(vec![str_z(n), Zval::Long(k as i64)])).collect())
+        }))),
+        2 => {
+            let (mut names, mut vals) = (Vec::new(), Vec::new());
+            if let Some(Zval::Array(a)) = args.get(2).map(|v| v.deref_clone()) {
+                for (_, v) in a.iter() {
+                    names.push(icuio::to_u16(convert::to_zstr(v, ctx.diags).as_bytes()).unwrap_or_default());
+                }
+            }
+            if let Some(Zval::Array(a)) = args.get(3).map(|v| v.deref_clone()) {
+                for (_, pair) in a.iter() {
+                    let Zval::Array(p) = pair.deref_clone() else { continue };
+                    let mut it = p.iter().map(|(_, v)| v.deref_clone());
+                    let kind = it.next().map(|k| convert::to_long_cast(&k, ctx.diags)).unwrap_or(0);
+                    let v = it.next().unwrap_or(Zval::Null);
+                    vals.push(match kind {
+                        0 => MsgArg::Str(icuio::to_u16(convert::to_zstr(&v, ctx.diags).as_bytes()).unwrap_or_default()),
+                        1 => MsgArg::Double(convert::to_double(&v)),
+                        2 => MsgArg::Int32(convert::to_long_cast(&v, ctx.diags) as i32),
+                        3 => MsgArg::Int64(convert::to_long_cast(&v, ctx.diags)),
+                        _ => MsgArg::Date(convert::to_double(&v)),
+                    });
+                }
+            }
+            Ok(ok_or_false(with_msg(h, |m| m.format(&names, &vals)).map(str_z)))
+        }
+        3 => {
+            let r = u16_arg(args, ctx, 2).and_then(|t| with_msg(h, |m| m.parse(&t)));
+            Ok(ok_or_false(r.map(|v| {
+                list(v.into_iter()
+                    .map(|a| match a {
+                        MsgArg::Str(s) => str_z(icuio::from_u16(&s)),
+                        MsgArg::Double(d) => Zval::Double(d),
+                        MsgArg::Int32(i) => Zval::Long(i as i64),
+                        MsgArg::Int64(i) => Zval::Long(i),
+                        MsgArg::Date(d) => Zval::Double(d / 1000.0),
+                    })
+                    .collect())
+            })))
+        }
+        4 => {
+            let p = match u16_arg(args, ctx, 2) {
+                Ok(p) => p,
+                Err(st) => return Ok(ok_or_false(Err(st))),
+            };
+            Ok(match with_msg(h, |m| Ok(m.apply(&p))) {
+                Ok(Ok(())) => ok_or_false(Ok(Zval::Bool(true))),
+                Ok(Err((st, line, off))) => {
+                    set_status(st);
+                    list(vec![Zval::Long(line as i64), Zval::Long(off as i64)])
+                }
+                Err(st) => ok_or_false(Err(st)),
+            })
+        }
+        5 => Ok(ok_or_false(with_msg(h, |m| Ok(str_z(m.locale()))))),
+        _ => {
+            let r = u16_arg(args, ctx, 2).and_then(|id| with_msg(h, |m| Ok(m.set_tz(&id))));
+            Ok(ok_or_false(r.map(|_| Zval::Bool(true))))
+        }
+    }
 }
