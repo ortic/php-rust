@@ -513,7 +513,23 @@ impl Object {
 /// and the pure builtins (var_export/print_r/json) so the prelude's hidden
 /// handle prop stays invisible everywhere.
 pub fn is_opaque_handle_class(name: &[u8]) -> bool {
-    name.eq_ignore_ascii_case(b"gdimage") || name.eq_ignore_ascii_case(b"finfo")
+    name.eq_ignore_ascii_case(b"gdimage")
+        || name.eq_ignore_ascii_case(b"finfo")
+        // ext/intl (lower/prelude/intl.php): handle + error pair hidden.
+        || name.eq_ignore_ascii_case(b"numberformatter")
+        || name.eq_ignore_ascii_case(b"collator")
+}
+
+/// Classes `serialize()` refuses: the opaque handle classes plus ext/intl's
+/// Transliterator (its public `$id` is not the whole native state).
+pub fn is_unserializable_handle_class(name: &[u8]) -> bool {
+    is_opaque_handle_class(name) || name.eq_ignore_ascii_case(b"transliterator")
+}
+
+/// The opaque handle classes whose native object CAN be duplicated (their
+/// prelude `__clone` copies it): `clone` must not refuse them.
+pub fn is_cloneable_handle_class(name: &[u8]) -> bool {
+    name.eq_ignore_ascii_case(b"numberformatter")
 }
 
 pub fn unmangle_prop_key<'a>(key: &'a [u8], info: &ObjectInfo) -> (&'a [u8], PropVis) {

@@ -554,6 +554,14 @@ pub fn registry() -> Registry {
     add(b"__coll_attr", intl::coll_attr);
     add(b"__coll_set_attr", intl::coll_set_attr);
     add(b"__coll_sortkey", intl::coll_sortkey);
+    add(b"__intl_loc_rtl", intl::intl_loc_rtl);
+    add(b"__intl_accept", intl::intl_accept);
+    add(b"__trans_open", intl::trans_open);
+    add(b"__trans_rules", intl::trans_rules);
+    add(b"__trans_inverse", intl::trans_inverse);
+    add(b"__trans_id", intl::trans_id);
+    add(b"__trans_run", intl::trans_run);
+    add(b"__trans_ids", intl::trans_ids);
     add(b"number_format", string::number_format);
     add(b"version_compare", string::version_compare);
     add(b"openssl_x509_parse", openssl::openssl_x509_parse);

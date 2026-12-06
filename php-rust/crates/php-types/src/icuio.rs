@@ -84,6 +84,18 @@ icu_extern! {
     fn unum_toPattern(f: *const c_void, localized: bool, out: *mut u16, cap: i32, st: *mut UErrorCode) -> i32;
     fn unum_applyPattern(f: *mut c_void, localized: bool, pat: *const u16, len: i32, pe: *mut UParseError, st: *mut UErrorCode);
     fn unum_getLocaleByType(f: *const c_void, ty: i32, st: *mut UErrorCode) -> *const c_char;
+    fn uloc_isRightToLeft(loc: *const c_char) -> bool;
+    fn uloc_acceptLanguageFromHTTP(out: *mut c_char, cap: i32, res: *mut i32, http: *const c_char, avail: *mut c_void, st: *mut UErrorCode) -> i32;
+    fn ures_openAvailableLocales(pkg: *const c_char, st: *mut UErrorCode) -> *mut c_void;
+    fn uenum_close(e: *mut c_void);
+    fn uenum_unext(e: *mut c_void, len: *mut i32, st: *mut UErrorCode) -> *const u16;
+    fn utrans_openU(id: *const u16, idlen: i32, dir: i32, rules: *const u16, rlen: i32, pe: *mut UParseError, st: *mut UErrorCode) -> *mut c_void;
+    fn utrans_openInverse(t: *const c_void, st: *mut UErrorCode) -> *mut c_void;
+    fn utrans_clone(t: *const c_void, st: *mut UErrorCode) -> *mut c_void;
+    fn utrans_close(t: *mut c_void);
+    fn utrans_getUnicodeID(t: *const c_void, len: *mut i32) -> *const u16;
+    fn utrans_openIDs(st: *mut UErrorCode) -> *mut c_void;
+    fn utrans_transUChars(t: *const c_void, text: *mut u16, len: *mut i32, cap: i32, start: i32, limit: *mut i32, st: *mut UErrorCode);
     fn ucol_open(loc: *const c_char, st: *mut UErrorCode) -> *mut c_void;
     fn ucol_close(c: *mut c_void);
     fn ucol_strcoll(c: *const c_void, s: *const u16, sl: i32, t: *const u16, tl: i32) -> i32;
@@ -176,6 +188,41 @@ pub fn locale_iso3_language(loc: &[u8]) -> Vec<u8> {
     let l = cstr(loc);
     // SAFETY: valid C string in; ICU returns a static string.
     static_cstr(unsafe { sys::uloc_getISO3Language(l.as_ptr()) })
+}
+
+/// `uloc_isRightToLeft`.
+pub fn locale_is_rtl(loc: &[u8]) -> bool {
+    let l = cstr(loc);
+    // SAFETY: valid C string.
+    unsafe { sys::uloc_isRightToLeft(l.as_ptr()) }
+}
+
+/// `uloc_acceptLanguageFromHTTP` against ICU's available locales (what
+/// Locale::acceptFromHttp does): `Ok(None)` when nothing acceptable matched.
+pub fn accept_language(http: &[u8]) -> Result<Option<Vec<u8>>, UErrorCode> {
+    let h = cstr(http);
+    let mut st = U_ZERO_ERROR;
+    // SAFETY: NULL package = ICU's root data; closed below.
+    let avail = unsafe { sys::ures_openAvailableLocales(std::ptr::null(), &mut st) };
+    if st > 0 {
+        return Err(st);
+    }
+    let mut out = vec![0u8; 157];
+    let mut res = 0i32;
+    // SAFETY: sized buffer (INTL_MAX_LOCALE_LEN + 1), live enumeration.
+    let n = unsafe {
+        sys::uloc_acceptLanguageFromHTTP(out.as_mut_ptr() as *mut c_char, 156, &mut res, h.as_ptr(), avail, &mut st)
+    };
+    // SAFETY: enumeration from ures_openAvailableLocales, closed once.
+    unsafe { sys::uenum_close(avail) };
+    if st > 0 {
+        return Err(st);
+    }
+    if n < 0 || res == 0 {
+        return Ok(None);
+    }
+    out.truncate(n as usize);
+    Ok(Some(out))
 }
 
 /// The `uloc_get*` field / canonicalisation family, by name.
@@ -384,6 +431,125 @@ impl Drop for NumFmt {
         // SAFETY: owned pointer from unum_open/unum_clone, closed exactly once.
         unsafe { sys::unum_close(self.0) }
     }
+}
+
+// ---------------------------- transliterators ----------------------------
+
+/// An owned `UTransliterator*`.
+pub struct Trans(*mut c_void);
+
+/// A rules parse failure: (status, offset, preContext, postContext).
+pub type RulesError = (UErrorCode, i32, Vec<u8>, Vec<u8>);
+
+impl Trans {
+    /// `utrans_openU` by ID (`dir` 0 forward, 1 reverse).
+    pub fn open(id: &[u16], dir: i32) -> Result<Trans, UErrorCode> {
+        let mut pe = UParseError::new();
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: valid UTF-16 slice; ICU copies what it keeps.
+        let t = unsafe { sys::utrans_openU(id.as_ptr(), id.len() as i32, dir, std::ptr::null(), 0, &mut pe, &mut st) };
+        if st > 0 || t.is_null() {
+            return Err(st.max(U_ILLEGAL_ARGUMENT_ERROR));
+        }
+        Ok(Trans(t))
+    }
+    /// `utrans_openU` from rules, under the ID ext/intl uses ("RulesTransPHP").
+    pub fn from_rules(rules: &[u16], dir: i32) -> Result<Trans, RulesError> {
+        let id: Vec<u16> = "RulesTransPHP".encode_utf16().collect();
+        let mut pe = UParseError::new();
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: valid UTF-16 slices; ICU copies what it keeps.
+        let t = unsafe {
+            sys::utrans_openU(id.as_ptr(), id.len() as i32, dir, rules.as_ptr(), rules.len() as i32, &mut pe, &mut st)
+        };
+        if st > 0 || t.is_null() {
+            let ctx = |c: &[u16; 16]| from_u16(&c[..c.iter().position(|&u| u == 0).unwrap_or(16)]);
+            return Err((st.max(U_ILLEGAL_ARGUMENT_ERROR), pe.offset, ctx(&pe.pre_context), ctx(&pe.post_context)));
+        }
+        Ok(Trans(t))
+    }
+    pub fn inverse(&self) -> Result<Trans, UErrorCode> {
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: live transliterator.
+        let t = unsafe { sys::utrans_openInverse(self.0, &mut st) };
+        if st > 0 || t.is_null() {
+            return Err(st.max(U_ILLEGAL_ARGUMENT_ERROR));
+        }
+        Ok(Trans(t))
+    }
+    pub fn try_clone(&self) -> Result<Trans, UErrorCode> {
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: live transliterator.
+        let t = unsafe { sys::utrans_clone(self.0, &mut st) };
+        if st > 0 || t.is_null() {
+            return Err(st.max(U_ILLEGAL_ARGUMENT_ERROR));
+        }
+        Ok(Trans(t))
+    }
+    /// `utrans_getUnicodeID` as UTF-8.
+    pub fn id(&self) -> Vec<u8> {
+        let mut n = 0i32;
+        // SAFETY: live transliterator; the ID is owned by it.
+        let p = unsafe { sys::utrans_getUnicodeID(self.0, &mut n) };
+        if p.is_null() {
+            return Vec::new();
+        }
+        // SAFETY: ICU reports the ID's length in UChars.
+        from_u16(unsafe { std::slice::from_raw_parts(p, n.max(0) as usize) })
+    }
+    /// `utrans_transUChars` over [start, limit) of `text` (whole string back).
+    pub fn transliterate(&self, text: &[u16], start: i32, limit: i32) -> Result<Vec<u8>, UErrorCode> {
+        let mut cap = text.len() * 2 + 16;
+        loop {
+            let mut buf = text.to_vec();
+            buf.resize(cap, 0);
+            let mut len = text.len() as i32;
+            let mut lim = limit;
+            let mut st = U_ZERO_ERROR;
+            // SAFETY: buf has `cap` UChars; ICU writes at most that many.
+            unsafe { sys::utrans_transUChars(self.0, buf.as_mut_ptr(), &mut len, cap as i32, start, &mut lim, &mut st) };
+            if st == U_BUFFER_OVERFLOW_ERROR {
+                cap = (len.max(0) as usize).max(cap * 2) + 1;
+                continue;
+            }
+            if st > 0 {
+                return Err(st);
+            }
+            buf.truncate(len.max(0) as usize);
+            return Ok(from_u16(&buf));
+        }
+    }
+}
+
+impl Drop for Trans {
+    fn drop(&mut self) {
+        // SAFETY: owned pointer from utrans_open*/clone, closed exactly once.
+        unsafe { sys::utrans_close(self.0) }
+    }
+}
+
+/// `utrans_openIDs`: every registered transliterator ID.
+pub fn transliterator_ids() -> Result<Vec<Vec<u8>>, UErrorCode> {
+    let mut st = U_ZERO_ERROR;
+    // SAFETY: enumeration owned here, closed below.
+    let e = unsafe { sys::utrans_openIDs(&mut st) };
+    if st > 0 {
+        return Err(st);
+    }
+    let mut out = Vec::new();
+    loop {
+        let mut n = 0i32;
+        // SAFETY: live enumeration; the string is valid until the next call.
+        let p = unsafe { sys::uenum_unext(e, &mut n, &mut st) };
+        if p.is_null() || st > 0 {
+            break;
+        }
+        // SAFETY: ICU reports the element length in UChars.
+        out.push(from_u16(unsafe { std::slice::from_raw_parts(p, n.max(0) as usize) }));
+    }
+    // SAFETY: closed once.
+    unsafe { sys::uenum_close(e) };
+    if st > 0 { Err(st) } else { Ok(out) }
 }
 
 // ------------------------------ collation ------------------------------

@@ -87,3 +87,47 @@ fn collator_and_locale() {
          en_US de CH Hant\nGerman (Switzerland) / Französisch\nde_DE de_DE 1.234,5\n"
     );
 }
+
+#[test]
+fn transliterator_and_locale_matching() {
+    let out = run(r##"
+$t = Transliterator::create('Any-Latin; Latin-ASCII');
+echo $t->transliterate('Привет, Ŝtüdent — 日本語 ½'), '|', $t->id, '|', transliterator_transliterate('Any-Latin; Latin-ASCII; Lower()', 'Ærøskøbing ÉCOLE'), "\n";
+var_dump(Transliterator::create('Nope-Nope'), intl_get_error_message(), $t->transliterate('abc', 5), $t->getErrorMessage());
+$r = Transliterator::createFromRules('a > b; c > d;'); echo $r->id, ' ', $r->transliterate('aaccx'), ' ', Transliterator::create('Latin-Cyrillic')->createInverse()->id, "\n";
+var_dump(Transliterator::createFromRules('a > ;;; >> b'), intl_get_error_message());
+try { $t->transliterate('abc', 2, 1); } catch (ValueError $e) { echo $e->getMessage(), "\n"; }
+print_r($t); echo "\n"; var_dump((array)new Collator('en'), (array)new NumberFormatter('en', 1));
+echo Locale::composeLocale(['language' => 'de', 'script' => 'Latn', 'region' => 'CH', 'variant0' => '1901', 'private0' => 'x1']), "\n";
+echo json_encode([Locale::getKeywords('de_DE@currency=EUR;collation=PHONEBOOK'), Locale::getAllVariants('sl_IT_NEDIS_ROJAZ_1901'), Locale::parseLocale('sl-Latn-IT-nedis-x-prv1')]), "\n";
+var_dump(Locale::acceptFromHttp('fr-CH, fr;q=0.9, en;q=0.8'), Locale::lookup(['de-DE', 'en-US', 'fr'], 'de-DE-1996-x-prv1', true, 'en'), Locale::lookup(['de_DE', 'en'], 'de-de'));
+var_dump(Locale::filterMatches('de-DEVA', 'de-DE'), Locale::filterMatches('de-DE-1996', 'de-DE'), Locale::isRightToLeft('ar'));
+"##);
+    assert_eq!(out, r##"Privet, Student - ri ben yu  1/2|Any-Latin;Latin-ASCII|aeroskobing ecole
+NULL
+string(93) "Transliterator::create(): unable to open ICU transliterator with id "Nope-Nope": U_INVALID_ID"
+bool(false)
+string(159) "Transliterator::transliterate(): Neither "start" nor the "end" arguments can exceed the number of UTF-16 code units (in this case, 3): U_ILLEGAL_ARGUMENT_ERROR"
+RulesTransPHP bbddx Cyrillic-Latin
+NULL
+string(166) "Transliterator::createFromRules(): unable to create ICU transliterator from rules (parse error at offset 8, after "a > ;;; ", before or at ">> b"): U_UNQUOTED_SPECIAL"
+Transliterator::transliterate(): Argument #2 ($start) must be less than or equal to argument #3 ($end)
+Transliterator Object
+(
+    [id] => Any-Latin;Latin-ASCII
+)
+
+array(0) {
+}
+array(0) {
+}
+de_Latn_CH_1901_x_x1
+[{"collation":"PHONEBOOK","currency":"EUR"},["NEDIS","ROJAZ","1901"],{"language":"sl","script":"Latn","region":"IT","variant0":"NEDIS","private0":"prv1"}]
+string(5) "fr_CH"
+string(5) "de_de"
+string(5) "de_DE"
+bool(false)
+bool(true)
+bool(true)
+"##);
+}

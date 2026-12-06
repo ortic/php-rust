@@ -7,9 +7,8 @@
 // except getErrorCode/getErrorMessage, the object's; a failure sets both to
 // "<fn>(): <text>" + the ICU code. The `__*` helper methods take the calling
 // function's name so the procedural twins report under their own name.
-// Not modelled yet: IntlDateFormatter, MessageFormatter, Transliterator,
-// IntlChar, BreakIterator, Spoofchecker, ResourceBundle, Locale's matching
-// helpers (lookup/filterMatches/acceptFromHttp/getKeywords/composeLocale).
+// Not modelled yet: IntlDateFormatter, MessageFormatter, IntlChar,
+// BreakIterator, Spoofchecker, ResourceBundle.
 
 class IntlException extends Exception {}
 
@@ -456,11 +455,132 @@ class Locale {
             $v = __intl_loc_part($locale, $p);
             if ($v !== false && $v !== '') { $out[$k] = $v; }
         }
+        foreach (self::__variants($locale) as $i => $v) { $out['variant' . $i] = $v; }
+        foreach (self::__private($locale) as $i => $v) { $out['private' . $i] = $v; }
+        return $out;
+    }
+    // The variant subtags, up to a private-use singleton ("x").
+    public static function __variants($locale) {
+        $out = [];
         $var = __intl_loc_part($locale, 4);
-        if ($var !== false && $var !== '') {
-            foreach (explode('_', $var) as $i => $v) { $out['variant' . $i] = $v; }
+        if ($var === false || $var === '') { return $out; }
+        foreach (preg_split('/[-_]/', $var) as $v) {
+            if ($v === '') { continue; }
+            if (strcasecmp($v, 'x') === 0) { break; }
+            $out[] = $v;
         }
         return $out;
+    }
+    // The subtags after the private-use singleton of the raw tag.
+    public static function __private($locale) {
+        if (!preg_match('/(?:^|[-_])[xX][-_](.*)$/', $locale, $m)) { return []; }
+        return array_values(array_filter(preg_split('/[-_]/', $m[1]), 'strlen'));
+    }
+    public static function getAllVariants(string $locale): ?array {
+        __intl_err(0, '');
+        return self::__variants($locale === '' ? self::__default() : $locale);
+    }
+    // uloc keywords: "@k=v;k2=v2", names lowercased and sorted like ICU's
+    // enumeration; null when the locale has none.
+    public static function getKeywords(string $locale): array|false|null {
+        __intl_err(0, '');
+        if ($locale === '') { $locale = self::__default(); }
+        $at = strpos($locale, '@');
+        if ($at === false) { return null; }
+        $out = [];
+        foreach (explode(';', substr($locale, $at + 1)) as $kv) {
+            $eq = strpos($kv, '=');
+            if ($eq === false) { continue; }
+            $k = strtolower(trim(substr($kv, 0, $eq)));
+            $v = trim(substr($kv, $eq + 1));
+            if ($k !== '' && $v !== '') { $out[$k] = $v; }
+        }
+        if ($out === []) { return null; }
+        ksort($out, SORT_STRING);
+        return $out;
+    }
+    public static function composeLocale(array $subtags): string|false {
+        return self::__compose('Locale::composeLocale', $subtags);
+    }
+    // locale_methods.c: language, extlang*, script, region, variant*, private*
+    // (each either the bare key — string or array — or key0..keyN).
+    public static function __compose($fn, $subtags) {
+        __intl_err(0, '');
+        if (isset($subtags['grandfathered']) && is_string($subtags['grandfathered'])) {
+            return $subtags['grandfathered'];
+        }
+        if (!isset($subtags['language']) || !is_string($subtags['language'])) {
+            throw new ValueError($fn . '(): Argument #1 ($subtags) must contain a "language" key');
+        }
+        $out = $subtags['language'];
+        foreach (['extlang' => 3, 'script' => 1, 'region' => 1, 'variant' => 15, 'private' => 15] as $k => $max) {
+            $vals = [];
+            if (isset($subtags[$k])) {
+                $vals = is_array($subtags[$k]) ? array_values($subtags[$k]) : [$subtags[$k]];
+            } elseif ($max > 1) {
+                for ($i = 0; $i < $max; $i++) {
+                    if (isset($subtags[$k . $i])) { $vals[] = $subtags[$k . $i]; }
+                }
+            }
+            if ($vals !== [] && $k === 'private') { $out .= '_x'; }
+            foreach ($vals as $v) { $out .= '_' . $v; }
+        }
+        return $out;
+    }
+    public static function isRightToLeft(string $locale): bool {
+        __intl_err(0, '');
+        return __intl_loc_rtl($locale === '' ? self::__default() : $locale);
+    }
+    public static function acceptFromHttp(string $header): string|false {
+        __intl_err(0, '');
+        return __intl_accept($header);
+    }
+    // lowercase + '-' → '_' (strToMatch).
+    public static function __match($s) { return str_replace('-', '_', strtolower($s)); }
+    public static function __cano($s) {
+        $c = __intl_loc_part($s, 0);
+        return $c === false ? $s : $c;
+    }
+    // getStrrtokenPos: the separator before the last subtag, skipping back
+    // over a singleton ("x", "u"); -1 when nothing is left to strip.
+    public static function __cut($s, $pos) {
+        for ($i = $pos - 1; $i >= 0; $i--) {
+            if ($s[$i] === '_' || $s[$i] === '-') {
+                $r = ($i >= 2 && ($s[$i - 2] === '_' || $s[$i - 2] === '-')) ? $i - 2 : $i;
+                return $r < 1 ? -1 : $r;
+            }
+        }
+        return -1;
+    }
+    public static function lookup(array $languageTag, string $locale, bool $canonicalize = false, ?string $defaultLocale = null): ?string {
+        __intl_err(0, '');
+        if ($locale === '') { $locale = self::__default(); }
+        $tags = [];
+        foreach ($languageTag as $t) {
+            $t = (string)$t;
+            $tags[] = [self::__match($canonicalize ? self::__cano($t) : $t), $t];
+        }
+        $range = self::__match($canonicalize ? self::__cano($locale) : $locale);
+        $pos = strlen($range);
+        while ($pos > 0) {
+            foreach ($tags as [$m, $orig]) {
+                if (strlen($m) === $pos && strncmp($range, $m, $pos) === 0) {
+                    return $canonicalize ? $m : $orig;
+                }
+            }
+            $pos = self::__cut($range, $pos);
+        }
+        return $defaultLocale ?? '';
+    }
+    public static function filterMatches(string $languageTag, string $locale, bool $canonicalize = false): ?bool {
+        __intl_err(0, '');
+        if ($locale === '') { $locale = self::__default(); }
+        if ($locale === '*') { return true; }
+        $tag = self::__match($canonicalize ? self::__cano($languageTag) : $languageTag);
+        $range = self::__match($canonicalize ? self::__cano($locale) : $locale);
+        if ($range === '' || strncmp($tag, $range, strlen($range)) !== 0) { return false; }
+        $next = substr($tag, strlen($range), 1);
+        return $next === '' || $next === '_' || $next === '@' || $next === ';';
     }
 }
 
@@ -476,3 +596,157 @@ function locale_get_display_script(string $locale, ?string $displayLocale = null
 function locale_get_display_region(string $locale, ?string $displayLocale = null): string|false { return Locale::getDisplayRegion($locale, $displayLocale); }
 function locale_get_display_variant(string $locale, ?string $displayLocale = null): string|false { return Locale::getDisplayVariant($locale, $displayLocale); }
 function locale_parse(string $locale): ?array { return Locale::parseLocale($locale); }
+function locale_get_all_variants(string $locale): ?array { return Locale::getAllVariants($locale); }
+function locale_get_keywords(string $locale): array|false|null { return Locale::getKeywords($locale); }
+function locale_compose(array $subtags): string|false { return Locale::__compose('locale_compose', $subtags); }
+function locale_is_right_to_left(string $locale): bool { return Locale::isRightToLeft($locale); }
+function locale_accept_from_http(string $header): string|false { return Locale::acceptFromHttp($header); }
+function locale_lookup(array $languageTag, string $locale, bool $canonicalize = false, ?string $defaultLocale = null): ?string {
+    return Locale::lookup($languageTag, $locale, $canonicalize, $defaultLocale);
+}
+function locale_filter_matches(string $languageTag, string $locale, bool $canonicalize = false): ?bool {
+    return Locale::filterMatches($languageTag, $locale, $canonicalize);
+}
+
+// Transliterator: public readonly $id like ext/intl, so the native handle and
+// error pair cannot be props (they would show in var_dump/print_r/casts):
+// they live in a private static map keyed by spl_object_id, dropped by
+// __destruct before the id can be reused. Known gap: a clone re-opens by ID,
+// which fails for createFromRules() transliterators ("RulesTransPHP").
+class Transliterator {
+    const FORWARD = 0;
+    const REVERSE = 1;
+    public readonly string $id;
+    private static $__n = [];
+
+    private function __construct() {}
+    public function __destruct() {
+        $k = spl_object_id($this);
+        if (isset(self::$__n[$k])) { __intl_free(self::$__n[$k][0]); unset(self::$__n[$k]); }
+    }
+    public function __clone() {
+        self::$__n[spl_object_id($this)] = [__trans_open($this->id, 0), 0, ''];
+    }
+    public static function __wrap($h) {
+        $t = new Transliterator();
+        $t->id = __trans_id($h);
+        self::$__n[spl_object_id($t)] = [$h, 0, ''];
+        return $t;
+    }
+    public function __h() { return self::$__n[spl_object_id($this)][0] ?? 0; }
+    public function __reset() {
+        __intl_err(0, '');
+        $k = spl_object_id($this);
+        if (isset(self::$__n[$k])) { self::$__n[$k][1] = 0; self::$__n[$k][2] = ''; }
+    }
+    public function __fail($fn, $msg, $code) {
+        $k = spl_object_id($this);
+        if (isset(self::$__n[$k])) { self::$__n[$k][1] = $code; self::$__n[$k][2] = $fn . '(): ' . $msg; }
+        __intl_err($code, $fn . '(): ' . $msg);
+        return false;
+    }
+    public static function __dir($fn, $direction) {
+        if ($direction !== self::FORWARD && $direction !== self::REVERSE) {
+            throw new ValueError($fn . '(): Argument #2 ($direction) must be either Transliterator::FORWARD or Transliterator::REVERSE');
+        }
+    }
+    public static function create(string $id, int $direction = self::FORWARD): ?Transliterator {
+        return self::__create('Transliterator::create', $id, $direction);
+    }
+    public static function __create($fn, $id, $direction) {
+        __intl_err(0, '');
+        self::__dir($fn, $direction);
+        $h = __trans_open($id, $direction);
+        if ($h === 0) {
+            $st = __intl_status();
+            __intl_err($st, $fn . '(): ' . ($st === U_INVALID_CHAR_FOUND
+                ? 'String conversion of id to UTF-16 failed'
+                : 'unable to open ICU transliterator with id "' . $id . '"'));
+            return null;
+        }
+        return self::__wrap($h);
+    }
+    public static function createFromRules(string $rules, int $direction = self::FORWARD): ?Transliterator {
+        return self::__fromRules('Transliterator::createFromRules', $rules, $direction);
+    }
+    public static function __fromRules($fn, $rules, $direction) {
+        __intl_err(0, '');
+        self::__dir($fn, $direction);
+        $h = __trans_rules($rules, $direction);
+        if ($h === 0) {
+            $st = __intl_status();
+            if ($st === U_INVALID_CHAR_FOUND) {
+                $msg = 'String conversion of rules to UTF-16 failed';
+            } elseif (__intl_pos() >= 0) {
+                [$pre, $post] = explode("\0", __intl_str(), 2);
+                $msg = 'unable to create ICU transliterator from rules (parse error at offset ' . __intl_pos()
+                    . ', after "' . $pre . '", before or at "' . $post . '")';
+            } else {
+                $msg = 'unable to create ICU transliterator from rules';
+            }
+            __intl_err($st, $fn . '(): ' . $msg);
+            return null;
+        }
+        return self::__wrap($h);
+    }
+    public function createInverse(): ?Transliterator { return $this->__inverse('Transliterator::createInverse'); }
+    public function __inverse($fn) {
+        $this->__reset();
+        $h = __trans_inverse($this->__h());
+        if ($h === 0) { $this->__fail($fn, 'unable to create inverse ICU transliterator', __intl_status()); return null; }
+        return self::__wrap($h);
+    }
+    public static function listIDs(): array|false { __intl_err(0, ''); return __trans_ids(); }
+    public function transliterate(string $string, int $start = 0, int $end = -1): string|false {
+        return $this->__run('Transliterator::transliterate', $string, $start, $end, 0);
+    }
+    public function __run($fn, $string, $start, $end, $argoff) {
+        $a = 2 + $argoff; $b = 3 + $argoff;
+        if ($start < 0) { throw new ValueError($fn . "(): Argument #$a (\$start) must be greater than or equal to 0"); }
+        if ($end < -1) { throw new ValueError($fn . "(): Argument #$b (\$end) must be greater than or equal to -1"); }
+        if ($end !== -1 && $start > $end) {
+            throw new ValueError($fn . "(): Argument #$a (\$start) must be less than or equal to argument #$b (\$end)");
+        }
+        $this->__reset();
+        $r = __trans_run($this->__h(), $string, $start, $end);
+        if ($r !== false) { return $r; }
+        $st = __intl_status();
+        if ($st === U_INVALID_CHAR_FOUND) {
+            return $this->__fail($fn, 'String conversion of string to UTF-16 failed', $st);
+        }
+        if ($st === U_ILLEGAL_ARGUMENT_ERROR) {
+            return $this->__fail($fn, 'Neither "start" nor the "end" arguments can exceed the number of UTF-16 code units (in this case, ' . __intl_pos() . ')', $st);
+        }
+        return $this->__fail($fn, 'transliteration failed', $st);
+    }
+    public function getErrorCode(): int|false { __intl_err(0, ''); return self::$__n[spl_object_id($this)][1] ?? 0; }
+    public function getErrorMessage(): string|false {
+        __intl_err(0, '');
+        [, $c, $m] = self::$__n[spl_object_id($this)] ?? [0, 0, ''];
+        return $m === '' ? intl_error_name($c) : $m . ': ' . intl_error_name($c);
+    }
+}
+
+function transliterator_create(string $id, int $direction = Transliterator::FORWARD): ?Transliterator {
+    return Transliterator::__create('transliterator_create', $id, $direction);
+}
+function transliterator_create_from_rules(string $rules, int $direction = Transliterator::FORWARD): ?Transliterator {
+    return Transliterator::__fromRules('transliterator_create_from_rules', $rules, $direction);
+}
+function transliterator_create_inverse(Transliterator $transliterator): ?Transliterator {
+    return $transliterator->__inverse('transliterator_create_inverse');
+}
+function transliterator_list_ids(): array|false { return Transliterator::listIDs(); }
+function transliterator_transliterate(Transliterator|string $transliterator, string $string, int $start = 0, int $end = -1): string|false {
+    if (is_string($transliterator)) {
+        $t = Transliterator::__create('transliterator_transliterate', $transliterator, Transliterator::FORWARD);
+        if ($t === null) {
+            __warning_from_caller('transliterator_transliterate(): Could not create transliterator with ID "' . $transliterator . '" (' . intl_get_error_message() . ')');
+            return false;
+        }
+        $transliterator = $t;
+    }
+    return $transliterator->__run('transliterator_transliterate', $string, $start, $end, 1);
+}
+function transliterator_get_error_code(Transliterator $transliterator): int|false { return $transliterator->getErrorCode(); }
+function transliterator_get_error_message(Transliterator $transliterator): string|false { return $transliterator->getErrorMessage(); }

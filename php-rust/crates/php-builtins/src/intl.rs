@@ -15,12 +15,13 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use php_runtime::Ctx;
-use php_types::icuio::{self, Coll, LocPart, NumArg, NumFmt, UErrorCode};
-use php_types::{convert, PhpError, PhpStr, Zval};
+use php_types::icuio::{self, Coll, LocPart, NumArg, NumFmt, Trans, UErrorCode};
+use php_types::{convert, PhpArray, PhpError, PhpStr, Zval};
 
 enum Native {
     Fmt(NumFmt),
     Coll(Coll),
+    Trans(Trans),
 }
 
 thread_local! {
@@ -201,6 +202,7 @@ pub fn intl_clone(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
     let h = arg_long(args, ctx, 0);
     let dup = TABLE.with(|t| match t.borrow().get(&h) {
         Some(Native::Fmt(f)) => f.try_clone().map(Native::Fmt),
+        Some(Native::Trans(t)) => t.try_clone().map(Native::Trans),
         // Collator is uncloneable in PHP (the prelude never asks).
         _ => Err(icuio::U_ILLEGAL_ARGUMENT_ERROR),
     });
@@ -314,7 +316,7 @@ pub fn intl_obj_locale(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
     let r = TABLE.with(|t| match t.borrow().get(&h) {
         Some(Native::Fmt(f)) => f.locale(ty),
         Some(Native::Coll(c)) => c.locale(ty),
-        None => Err(icuio::U_ILLEGAL_ARGUMENT_ERROR),
+        _ => Err(icuio::U_ILLEGAL_ARGUMENT_ERROR),
     });
     Ok(ok_or_false(r.map(str_z)))
 }
@@ -377,4 +379,110 @@ pub fn coll_sortkey(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
     let h = arg_long(args, ctx, 0);
     let r = u16_arg(args, ctx, 1).and_then(|s| with_coll(h, |c| Ok(c.sort_key(&s))));
     Ok(ok_or_false(r.map(str_z)))
+}
+
+// ------------------------------ locales (2) ------------------------------
+
+/// `__intl_loc_rtl($locale)` — `uloc_isRightToLeft`.
+pub fn intl_loc_rtl(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let l = arg_bytes(args, ctx, 0);
+    Ok(Zval::Bool(icuio::locale_is_rtl(&l)))
+}
+/// `__intl_accept($header)` → locale | false (nothing acceptable / failure;
+/// the status tells which).
+pub fn intl_accept(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let h = arg_bytes(args, ctx, 0);
+    Ok(ok_or_false(icuio::accept_language(&h).map(|r| r.map_or(Zval::Bool(false), str_z))))
+}
+
+// ---------------------------- transliterators ----------------------------
+
+fn handle_or_zero(r: Result<Native, UErrorCode>) -> Zval {
+    match r {
+        Ok(n) => {
+            set_status(0);
+            Zval::Long(insert(n))
+        }
+        Err(st) => {
+            set_status(st);
+            Zval::Long(0)
+        }
+    }
+}
+fn with_trans<R>(h: i64, f: impl FnOnce(&Trans) -> Result<R, UErrorCode>) -> Result<R, UErrorCode> {
+    TABLE.with(|t| match t.borrow().get(&h) {
+        Some(Native::Trans(n)) => f(n),
+        _ => Err(icuio::U_ILLEGAL_ARGUMENT_ERROR),
+    })
+}
+/// `__trans_open($id, $direction)` → handle (0 on failure).
+pub fn trans_open(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let dir = arg_long(args, ctx, 1) as i32;
+    Ok(handle_or_zero(u16_arg(args, ctx, 0).and_then(|id| Trans::open(&id, dir)).map(Native::Trans)))
+}
+/// `__trans_rules($rules, $direction)` → handle; on a parse failure 0, with
+/// the error offset in `__intl_pos()` and "pre\0post" context in `__intl_str()`.
+pub fn trans_rules(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let dir = arg_long(args, ctx, 1) as i32;
+    let rules = match u16_arg(args, ctx, 0) {
+        Ok(r) => r,
+        Err(st) => {
+            POS.with(|p| p.set(-1));
+            set_status(st);
+            return Ok(Zval::Long(0));
+        }
+    };
+    Ok(match Trans::from_rules(&rules, dir) {
+        Ok(t) => handle_or_zero(Ok(Native::Trans(t))),
+        Err((st, off, pre, post)) => {
+            POS.with(|p| p.set(off as i64));
+            LAST_STR.with(|s| {
+                let mut b = pre;
+                b.push(0);
+                b.extend_from_slice(&post);
+                *s.borrow_mut() = b;
+            });
+            set_status(st);
+            Zval::Long(0)
+        }
+    })
+}
+/// `__trans_inverse($h)` → handle of the inverse (0 on failure).
+pub fn trans_inverse(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let h = arg_long(args, ctx, 0);
+    Ok(handle_or_zero(with_trans(h, |t| t.inverse()).map(Native::Trans)))
+}
+/// `__trans_id($h)` → the ICU ID.
+pub fn trans_id(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let h = arg_long(args, ctx, 0);
+    Ok(ok_or_false(with_trans(h, |t| Ok(str_z(t.id())))))
+}
+/// `__trans_run($h, $text, $start, $end)` → string | false. Status
+/// `U_INVALID_CHAR_FOUND` = bad UTF-8; `U_ILLEGAL_ARGUMENT_ERROR` = range
+/// past the UTF-16 length (reported in `__intl_pos()`).
+pub fn trans_run(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let h = arg_long(args, ctx, 0);
+    let start = arg_long(args, ctx, 2);
+    let end = arg_long(args, ctx, 3);
+    let text = match u16_arg(args, ctx, 1) {
+        Ok(t) => t,
+        Err(st) => return Ok(ok_or_false(Err(st))),
+    };
+    let len = text.len() as i64;
+    if start > len || end > len {
+        POS.with(|p| p.set(len));
+        return Ok(ok_or_false(Err(icuio::U_ILLEGAL_ARGUMENT_ERROR)));
+    }
+    let limit = if end == -1 { len } else { end };
+    Ok(ok_or_false(with_trans(h, |t| t.transliterate(&text, start as i32, limit as i32)).map(str_z)))
+}
+/// `__trans_ids()` → list of every transliterator ID | false.
+pub fn trans_ids(_: &[Zval], _: &mut Ctx) -> Result<Zval, PhpError> {
+    Ok(ok_or_false(icuio::transliterator_ids().map(|ids| {
+        let mut a = PhpArray::new();
+        for id in ids {
+            let _ = a.append(str_z(id));
+        }
+        Zval::Array(std::rc::Rc::new(a))
+    })))
 }

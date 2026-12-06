@@ -18709,7 +18709,9 @@ fn apply_cast(kind: CastKind, a: &Zval, d: &mut Diags) -> Zval {
             Zval::Object(o) => {
                 let ob = o.borrow();
                 let mut arr = PhpArray::new();
-                for (key, val) in ob.props.iter() {
+                // An opaque handle class (GdImage, NumberFormatter) casts to [].
+                let opaque = is_opaque_handle_class(ob.class_name.as_bytes());
+                for (key, val) in ob.props.iter().filter(|_| !opaque) {
                     // An uninitialized typed property is absent from the cast.
                     if matches!(val, Zval::Undef) {
                         continue;
