@@ -11535,7 +11535,7 @@ impl<'m> Vm<'m> {
             || self
                 .linked_functions
                 .contains_key(LcKey::new(name).as_slice())
-            || self.registry.get(name).is_some()
+            || self.registry.get(name).or_else(|| self.registry.get(name.to_ascii_lowercase().as_slice())).is_some()
             || host_builtin_canonical(name).is_some()
             || host_builtin_ref_first(name).is_some()
             // Builtins with by-ref *output* parameters (preg_match's &$matches,

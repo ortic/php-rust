@@ -1233,7 +1233,8 @@ impl<'m> Vm<'m> {
             let top = self.frames.len() - 1;
             self.materialize_arg_places(top, &mut args, None)?;
         }
-        match self.registry.get(name) {
+        // Function names are case-insensitive (`$f = 'STRLEN'; $f(…)`).
+        match self.registry.get(name).or_else(|| self.registry.get(name.to_ascii_lowercase().as_slice())) {
             Some(Builtin::Value(f)) => {
                 let f = *f;
                 // Same __toString precompute as the compiled Op::CallBuiltin

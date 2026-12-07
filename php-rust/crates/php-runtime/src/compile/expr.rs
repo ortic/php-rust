@@ -961,7 +961,8 @@ impl<'a> super::FnCompiler<'a> {
         let user_idx = hoisted(name).or_else(|| fallback.and_then(hoisted));
         // Builtins are always global, so resolve them — and the run-time dynamic
         // dispatch below — against the global-fallback name when present.
-        let bname: &[u8] = fallback.unwrap_or(name);
+        let (bname, lc): (&[u8], Vec<u8>) = (fallback.unwrap_or(name), fallback.unwrap_or(name).to_ascii_lowercase()); // function names are case-insensitive
+        let bname: &[u8] = if self.ctx.registry.contains_key(bname) { bname } else { &lc };
         if let Some(idx) = user_idx {
             // Named arguments are resolved to parameter slots at compile time
             // (the callee is known), PAR.
@@ -1324,7 +1325,7 @@ impl<'a> super::FnCompiler<'a> {
                 // ones. Only the global-namespace call (no fallback) may bind
                 // the builtin op directly (a global redeclaration is a PHP
                 // fatal, so that binding can never be shadowed).
-                if let Some(fb) = fallback {
+                if let Some(fb) = fallback.map(|_| bname) {
                     if args.iter().any(|a| matches!(a.kind, ExprKind::Spread(_))) {
                         self.build_args_array(args)?;
                         self.emit(Op::CallNsFallbackArgs {
