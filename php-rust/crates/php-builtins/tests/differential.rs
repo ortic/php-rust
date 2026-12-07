@@ -141,6 +141,12 @@ trait T { static function s() { return static::class; } private function p() { r
 foreach ([['C', 'f'], ['E', 'getMessage'], ['V', 's'], ['V', 'p']] as [$c, $m]) { $r = new ReflectionMethod($c, $m); echo $r->class, ' ', $r->getDeclaringClass()->name, "\n"; }
 echo (new ReflectionMethod('V', 's'))->invoke(null), ' ', (new ReflectionMethod('V', 'p'))->invoke(new V), "\n";
 echo count(array_filter((new ReflectionClass('V'))->getMethods(), fn($m) => $m->class === 'V')), "\n";"#,
+    // isInstantiable: no interface/trait/abstract/enum, and only a public constructor; WeakReference's public ctor throws
+    r#"abstract class A {} interface I {} trait T {} enum E { case X; }
+class Pub { function __construct() {} } class Priv { private function __construct() {} } class Prot { protected function __construct() {} } class Kid extends Priv {} class N {}
+foreach (['A', 'I', 'T', 'E', 'Pub', 'Priv', 'Prot', 'Kid', 'N', 'Generator', 'stdClass', 'WeakReference'] as $c) echo $c, ' ', var_export((new ReflectionClass($c))->isInstantiable(), true), "\n";
+try { new WeakReference; } catch (Error $e) { echo $e->getMessage(), "\n"; }
+$o = new stdClass; $w = WeakReference::create($o); var_dump($w->get() === $o); unset($o); var_dump($w->get());"#,
 ];
 
 fn oracle_path() -> Option<String> {

@@ -524,14 +524,16 @@ final class WeakReference {
     // NOT keep the referent alive, so get() returns the object while a strong
     // reference exists elsewhere and null once it is collected (true weakness).
     private $__h;
-    private function __construct() {}
+    public function __construct() {
+        throw new Error('Direct instantiation of WeakReference is not allowed, use WeakReference::create instead');
+    }
     public static function create($object) {
         if (!is_object($object)) {
             $t = gettype($object);
             $t = ["integer" => "int", "double" => "float", "boolean" => "bool", "NULL" => "null"][$t] ?? $t;
             throw new TypeError("WeakReference::create(): Argument #1 (\$object) must be of type object, $t given");
         }
-        $ref = new self();
+        $ref = __reflect_new_no_ctor('WeakReference');
         $ref->__h = __weak_create($object);
         return $ref;
     }

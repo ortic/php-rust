@@ -303,7 +303,12 @@ class ReflectionClass implements Reflector {
     public function getLazyInitializer($object) { return __lazy_get_initializer($object); }
     public function initializeLazyObject($object) { return __lazy_initialize($object); }
     public function markLazyObjectAsInitialized($object) { return __lazy_mark_initialized($object); }
-    public function isInstantiable() { return class_exists($this->name); }
+    // zend: no interface/trait/abstract class/enum; with a constructor, only a public one.
+    public function isInstantiable() {
+        if ($this->isInterface() || $this->isTrait() || $this->isAbstract() || $this->isEnum()) { return false; }
+        $ctor = $this->getConstructor();
+        return $ctor === null || $ctor->isPublic();
+    }
     public function isCloneable() {
         if ($this->isInterface() || $this->isAbstract() || $this->isEnum()) { return false; }
         if ($this->hasMethod('__clone')) {

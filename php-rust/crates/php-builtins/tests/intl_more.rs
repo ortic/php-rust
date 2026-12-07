@@ -175,3 +175,23 @@ foreach ([fn() => IntlChar::isalpha("xyz"), fn() => IntlChar::digit("z"), fn() =
          NULL\n"
     );
 }
+
+#[test]
+fn intl_private_constructors_are_reflected() {
+    // IntlBreakIterator, IntlCalendar, IntlTimeZone and Transliterator declare a
+    // private __construct (php's stubs): visible to Reflection, not instantiable.
+    let out = run(r#"
+foreach (['IntlBreakIterator', 'IntlCalendar', 'IntlTimeZone', 'Transliterator'] as $c) {
+  $r = new ReflectionClass($c); $m = $r->getConstructor();
+  echo $c, ' ', $m->name, ' ', var_export($m->isPrivate(), true), ' ', var_export($r->isInstantiable(), true), ' ',
+    count(array_filter($r->getMethods(), fn($x) => $x->name === '__construct')), "\n";
+}
+"#);
+    assert_eq!(
+        out,
+        "IntlBreakIterator __construct true false 1\n\
+         IntlCalendar __construct true false 1\n\
+         IntlTimeZone __construct true false 1\n\
+         Transliterator __construct true false 1\n"
+    );
+}
