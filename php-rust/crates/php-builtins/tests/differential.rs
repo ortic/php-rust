@@ -178,6 +178,10 @@ $r = new ReflectionProperty('A', 's'); $r->setValue(null, [2]); echo json_encode
 });
 trigger_error('dep', E_USER_DEPRECATED); echo $undefinedOuter; trigger_error('keep', E_USER_NOTICE); trigger_error('after', E_USER_NOTICE);
 restore_error_handler(); var_dump(set_error_handler(null)); echo "end\n";"#,
+    // a global minted at run time must not take the script's hidden temp slots
+    r#"class S { public static $a = []; } $w = 'x';
+for ($i = 0; $i < 3; $i++) { switch ($w) { case 'x': S::$a[] = 'abcd'; $GLOBALS['q' . $i] = $i; break; } }
+echo count(S::$a), $w, $GLOBALS['q' . 0], $GLOBALS['q' . 2], count(S::$a), "\n";"#,
 ];
 
 fn oracle_path() -> Option<String> {

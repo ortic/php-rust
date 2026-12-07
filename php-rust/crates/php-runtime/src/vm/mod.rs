@@ -933,6 +933,9 @@ pub fn vm_new<'m>(
     // qualified (the lowering's engine-constant fold is for global names).
     vm.constants.insert(b"Dom\\HTML_NO_DEFAULT_NS".to_vec(), Zval::Long(2_147_483_648));
     vm.frames.push(Frame::new(&module.main, module));
+    if !vm.seed_globals.is_empty() {
+        vm.reserve_main_hidden_slots();
+    }
     vm
 }
 
@@ -7110,7 +7113,9 @@ impl<'m> Vm<'m> {
         if !delta.new_slots.is_empty() {
             self.seed_globals.extend_from_slice(&delta.new_slots);
             if let Some(main_frame) = self.frames.first_mut() {
-                main_frame.slots.resize_with(self.seed_globals.len(), || Zval::Undef);
+                if main_frame.slots.len() < self.seed_globals.len() {
+                    main_frame.slots.resize_with(self.seed_globals.len(), || Zval::Undef);
+                }
             }
         }
         // Fold the unit's new traits into the cross-unit trait image (a trait file
@@ -9343,13 +9348,30 @@ impl<'m> Vm<'m> {
             if let Some(i) = self.seed_globals.iter().position(|n| n.as_ref() == name) {
                 return i;
             }
+            self.reserve_main_hidden_slots();
         }
         let i = self.seed_globals.len();
         self.seed_globals.push(name.to_vec().into_boxed_slice());
         if let Some(f) = self.frames.first_mut() {
-            f.slots.resize_with(self.seed_globals.len(), || Zval::Undef);
+            if f.slots.len() < self.seed_globals.len() {
+                f.slots.resize_with(self.seed_globals.len(), || Zval::Undef);
+            }
         }
         i
+    }
+
+    /// The main func's hidden slots (switch subjects, compound-assignment
+    /// temps…) sit right after its named slots, so a global minted later
+    /// (`$argv`/`$argc`, `$GLOBALS['new']`, an include's new top-level name)
+    /// must not take their index: pad the registry over them with nameless
+    /// entries (`LoadGlobals` already skips empty names).
+    fn reserve_main_hidden_slots(&mut self) {
+        if let Some(f) = self.frames.first() {
+            let n = (f.func.n_slots + f.func.max_temps) as usize;
+            if self.seed_globals.len() < n {
+                self.seed_globals.resize_with(n, Box::default);
+            }
+        }
     }
 
 
