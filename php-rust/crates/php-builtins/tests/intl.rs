@@ -60,6 +60,7 @@ fn number_formatter_errors() {
          NumberFormatter::__construct(): number formatter creation failed\n\
          NULL\nstring(70) \"numfmt_create(): number formatter creation failed: U_UNSUPPORTED_ERROR\"\nint(16)\n\
          NumberFormatter::__construct(): Argument #1 ($locale) \"xx\" is invalid\n\
+         \nDeprecated: Constant NumberFormatter::TYPE_CURRENCY is deprecated since 8.3 in intl.php on line 10\n\
          NumberFormatter::format(): Argument #2 ($type) cannot be NumberFormatter::TYPE_CURRENCY constant, use NumberFormatter::formatCurrency() method instead\n\
          object(NumberFormatter)#1 (0) {\n}\n"
     );

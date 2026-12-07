@@ -93,22 +93,22 @@ class PDO {
     const DBLIB_ATTR_TDS_VERSION = 1004;
     const DBLIB_ATTR_SKIP_EMPTY_ROWSETS = 1005;
     const DBLIB_ATTR_DATETIME_CONVERT = 1006;
-    const MYSQL_ATTR_USE_BUFFERED_QUERY = 1000;
-    const MYSQL_ATTR_LOCAL_INFILE = 1001;
-    const MYSQL_ATTR_INIT_COMMAND = 1002;
-    const MYSQL_ATTR_COMPRESS = 1003;
-    const MYSQL_ATTR_DIRECT_QUERY = 20;
-    const MYSQL_ATTR_FOUND_ROWS = 1004;
-    const MYSQL_ATTR_IGNORE_SPACE = 1005;
-    const MYSQL_ATTR_SSL_KEY = 1006;
-    const MYSQL_ATTR_SSL_CERT = 1007;
-    const MYSQL_ATTR_SSL_CA = 1008;
-    const MYSQL_ATTR_SSL_CAPATH = 1009;
-    const MYSQL_ATTR_SSL_CIPHER = 1010;
-    const MYSQL_ATTR_SERVER_PUBLIC_KEY = 1011;
-    const MYSQL_ATTR_MULTI_STATEMENTS = 1012;
-    const MYSQL_ATTR_SSL_VERIFY_SERVER_CERT = 1013;
-    const MYSQL_ATTR_LOCAL_INFILE_DIRECTORY = 1014;
+    #[\Deprecated('use Pdo\\Mysql::ATTR_USE_BUFFERED_QUERY instead', since: '8.5')] const MYSQL_ATTR_USE_BUFFERED_QUERY = 1000;
+    #[\Deprecated('use Pdo\\Mysql::ATTR_LOCAL_INFILE instead', since: '8.5')] const MYSQL_ATTR_LOCAL_INFILE = 1001;
+    #[\Deprecated('use Pdo\\Mysql::ATTR_INIT_COMMAND instead', since: '8.5')] const MYSQL_ATTR_INIT_COMMAND = 1002;
+    #[\Deprecated('use Pdo\\Mysql::ATTR_COMPRESS instead', since: '8.5')] const MYSQL_ATTR_COMPRESS = 1003;
+    #[\Deprecated('use Pdo\\Mysql::ATTR_DIRECT_QUERY instead', since: '8.5')] const MYSQL_ATTR_DIRECT_QUERY = 20;
+    #[\Deprecated('use Pdo\\Mysql::ATTR_FOUND_ROWS instead', since: '8.5')] const MYSQL_ATTR_FOUND_ROWS = 1004;
+    #[\Deprecated('use Pdo\\Mysql::ATTR_IGNORE_SPACE instead', since: '8.5')] const MYSQL_ATTR_IGNORE_SPACE = 1005;
+    #[\Deprecated('use Pdo\\Mysql::ATTR_SSL_KEY instead', since: '8.5')] const MYSQL_ATTR_SSL_KEY = 1006;
+    #[\Deprecated('use Pdo\\Mysql::ATTR_SSL_CERT instead', since: '8.5')] const MYSQL_ATTR_SSL_CERT = 1007;
+    #[\Deprecated('use Pdo\\Mysql::ATTR_SSL_CA instead', since: '8.5')] const MYSQL_ATTR_SSL_CA = 1008;
+    #[\Deprecated('use Pdo\\Mysql::ATTR_SSL_CAPATH instead', since: '8.5')] const MYSQL_ATTR_SSL_CAPATH = 1009;
+    #[\Deprecated('use Pdo\\Mysql::ATTR_SSL_CIPHER instead', since: '8.5')] const MYSQL_ATTR_SSL_CIPHER = 1010;
+    #[\Deprecated('use Pdo\\Mysql::ATTR_SERVER_PUBLIC_KEY instead', since: '8.5')] const MYSQL_ATTR_SERVER_PUBLIC_KEY = 1011;
+    #[\Deprecated('use Pdo\\Mysql::ATTR_MULTI_STATEMENTS instead', since: '8.5')] const MYSQL_ATTR_MULTI_STATEMENTS = 1012;
+    #[\Deprecated('use Pdo\\Mysql::ATTR_SSL_VERIFY_SERVER_CERT instead', since: '8.5')] const MYSQL_ATTR_SSL_VERIFY_SERVER_CERT = 1013;
+    #[\Deprecated('use Pdo\\Mysql::ATTR_LOCAL_INFILE_DIRECTORY instead', since: '8.5')] const MYSQL_ATTR_LOCAL_INFILE_DIRECTORY = 1014;
     const ODBC_ATTR_USE_CURSOR_LIBRARY = 1000;
     const ODBC_ATTR_ASSUME_UTF8 = 1001;
     const ODBC_SQL_USE_IF_NEEDED = 0;
@@ -120,13 +120,13 @@ class PDO {
     const PGSQL_TRANSACTION_INTRANS = 2;
     const PGSQL_TRANSACTION_INERROR = 3;
     const PGSQL_TRANSACTION_UNKNOWN = 4;
-    const SQLITE_DETERMINISTIC = 2048;
-    const SQLITE_ATTR_OPEN_FLAGS = 1000;
-    const SQLITE_OPEN_READONLY = 1;
-    const SQLITE_OPEN_READWRITE = 2;
-    const SQLITE_OPEN_CREATE = 4;
-    const SQLITE_ATTR_READONLY_STATEMENT = 1001;
-    const SQLITE_ATTR_EXTENDED_RESULT_CODES = 1002;
+    #[\Deprecated('use Pdo\\Sqlite::DETERMINISTIC instead', since: '8.5')] const SQLITE_DETERMINISTIC = 2048;
+    #[\Deprecated('use Pdo\\Sqlite::ATTR_OPEN_FLAGS instead', since: '8.5')] const SQLITE_ATTR_OPEN_FLAGS = 1000;
+    #[\Deprecated('use Pdo\\Sqlite::OPEN_READONLY instead', since: '8.5')] const SQLITE_OPEN_READONLY = 1;
+    #[\Deprecated('use Pdo\\Sqlite::OPEN_READWRITE instead', since: '8.5')] const SQLITE_OPEN_READWRITE = 2;
+    #[\Deprecated('use Pdo\\Sqlite::OPEN_CREATE instead', since: '8.5')] const SQLITE_OPEN_CREATE = 4;
+    #[\Deprecated('use Pdo\\Sqlite::ATTR_READONLY_STATEMENT instead', since: '8.5')] const SQLITE_ATTR_READONLY_STATEMENT = 1001;
+    #[\Deprecated('use Pdo\\Sqlite::ATTR_EXTENDED_RESULT_CODES instead', since: '8.5')] const SQLITE_ATTR_EXTENDED_RESULT_CODES = 1002;
     private $__h = null;
     private $__attrs = array();
     private $__err = array('00000', null, null);
@@ -224,7 +224,7 @@ class PDO {
         if ($attribute === PDO::ATTR_ERRMODE || $attribute === PDO::ATTR_CASE || $attribute === PDO::ATTR_ORACLE_NULLS
             || $attribute === PDO::ATTR_DEFAULT_FETCH_MODE
             || $attribute === PDO::ATTR_DEFAULT_STR_PARAM
-            || $attribute === PDO::ATTR_TIMEOUT || $attribute === PDO::SQLITE_ATTR_EXTENDED_RESULT_CODES) {
+            || $attribute === PDO::ATTR_TIMEOUT || $attribute === 1002 /* SQLITE_ATTR_EXTENDED_RESULT_CODES */) {
             $this->__attrs[$attribute] = $value;
             return true;
         }
@@ -237,9 +237,9 @@ class PDO {
         if ($attribute === PDO::ATTR_ERRMODE || $attribute === PDO::ATTR_CASE || $attribute === PDO::ATTR_ORACLE_NULLS
             || $attribute === PDO::ATTR_PERSISTENT || $attribute === PDO::ATTR_STRINGIFY_FETCHES
             || $attribute === PDO::ATTR_DEFAULT_FETCH_MODE || $attribute === PDO::ATTR_DEFAULT_STR_PARAM
-            || $attribute === PDO::ATTR_STATEMENT_CLASS || $attribute === PDO::SQLITE_ATTR_EXTENDED_RESULT_CODES) {
+            || $attribute === PDO::ATTR_STATEMENT_CLASS || $attribute === 1002 /* SQLITE_ATTR_EXTENDED_RESULT_CODES */) {
             if (array_key_exists($attribute, $this->__attrs)) { return $this->__attrs[$attribute]; }
-            if ($attribute === PDO::ATTR_CASE || $attribute === PDO::ATTR_ORACLE_NULLS || $attribute === PDO::SQLITE_ATTR_EXTENDED_RESULT_CODES) { return 0; }
+            if ($attribute === PDO::ATTR_CASE || $attribute === PDO::ATTR_ORACLE_NULLS || $attribute === 1002 /* SQLITE_ATTR_EXTENDED_RESULT_CODES */) { return 0; }
             if ($attribute === PDO::ATTR_PERSISTENT || $attribute === PDO::ATTR_STRINGIFY_FETCHES) { return false; }
             if ($attribute === PDO::ATTR_DEFAULT_FETCH_MODE) { return PDO::FETCH_BOTH; }
             if ($attribute === PDO::ATTR_ERRMODE) { return PDO::ERRMODE_EXCEPTION; }
@@ -629,7 +629,7 @@ class PDOStatement implements IteratorAggregate {
     }
     public function getAttribute($attribute) {
         if ($attribute === PDO::ATTR_EMULATE_PREPARES) { return false; }
-        if ($attribute === PDO::SQLITE_ATTR_READONLY_STATEMENT) { return __pdo_stmt_readonly($this->__c, $this->queryString); }
+        if ($attribute === 1001 /* SQLITE_ATTR_READONLY_STATEMENT */) { return __pdo_stmt_readonly($this->__c, $this->queryString); }
         return $this->__raise(array('SQLSTATE[IM001]: Driver does not support this function: driver does not support that attribute', 'IM001', null, null), 'PDOStatement::getAttribute');
     }
     public function setAttribute($attribute, $value) { return false; }

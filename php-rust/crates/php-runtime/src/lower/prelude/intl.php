@@ -57,7 +57,7 @@ class NumberFormatter {
     const INFINITY_SYMBOL = 14; const NAN_SYMBOL = 15; const SIGNIFICANT_DIGIT_SYMBOL = 16;
     const MONETARY_GROUPING_SEPARATOR_SYMBOL = 17;
     const TYPE_DEFAULT = 0; const TYPE_INT32 = 1; const TYPE_INT64 = 2; const TYPE_DOUBLE = 3;
-    const TYPE_CURRENCY = 4;
+    #[\Deprecated(since: '8.3')] const TYPE_CURRENCY = 4;
 
     private $__h = 0;
     private $__ec = 0;
@@ -123,7 +123,7 @@ class NumberFormatter {
         $this->__reset();
         if ($type === self::TYPE_DEFAULT) {
             $type = is_int($num) ? self::TYPE_INT64 : self::TYPE_DOUBLE;
-        } elseif ($type === self::TYPE_CURRENCY) {
+        } elseif ($type === 4 /* TYPE_CURRENCY, deprecated: no self:: read */) {
             throw new ValueError($fn . '(): Argument #' . ($fn[0] === 'n' && $fn[1] === 'u' ? 3 : 2) . ' ($type) cannot be NumberFormatter::TYPE_CURRENCY constant, use ' . ($fn[0] === 'n' ? 'numfmt_format_currency() function' : 'NumberFormatter::formatCurrency() method') . ' instead');
         } elseif ($type < 1 || $type > 3) {
             throw new ValueError($fn . '(): Argument #' . ($fn[0] === 'n' && $fn[1] === 'u' ? 3 : 2) . ' ($type) must be a NumberFormatter::TYPE_* constant');
@@ -144,7 +144,7 @@ class NumberFormatter {
     }
     public function __parse($fn, $string, $type, &$offset, $hasOffset) {
         $this->__reset();
-        if ($type === self::TYPE_CURRENCY) {
+        if ($type === 4 /* TYPE_CURRENCY, deprecated: no self:: read */) {
             throw new ValueError($fn . '(): Argument #' . ($fn[0] === 'n' ? 3 : 2) . ' ($type) cannot be NumberFormatter::TYPE_CURRENCY constant, use ' . ($fn[0] === 'n' ? 'numfmt_parse_currency() function' : 'NumberFormatter::parseCurrency() method') . ' instead');
         }
         if ($type < 1 || $type > 3) {

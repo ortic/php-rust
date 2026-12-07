@@ -1882,6 +1882,7 @@ impl<'m> super::Vm<'m> {
         // class's context (the thunk ref is `'m`, so it survives `&mut self`).
         self.class_const_class_autoload(&cname);
         if let Some((decl, idx)) = self.class_const_ref(&cname) {
+            self.deprecated_const(decl, idx)?;
             let thunk: &'m Func = &self.classes[decl].consts[idx].func;
             return self.run_value_thunk(thunk, Some(decl));
         }

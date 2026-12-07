@@ -118,6 +118,13 @@ const CORPUS: &[&str] = &[
     #[Attribute] class A { function __construct(public $v = 0) {} }
     $gen = g(); echo "made\n"; foreach ($gen as $v) echo $v, "\n";
     function h() { $f = #[A(5)] #[\Deprecated("x")] fn($x) => $x * 2; echo $f(4), "\n"; foreach ((new ReflectionFunction($f))->getAttributes() as $a) echo $a->getName(), "\n"; } h();"#,
+    // #[\Deprecated] class constants raise on every read (not via Reflection); internal ones are E_DEPRECATED
+    r#"set_error_handler(function ($n, $m, $f, $l) { echo "$n $m @$l\n"; return true; });
+    class K { #[\Deprecated("use B")] const A = 1; #[\Deprecated(since: "2")] public const C = self::A + 1; const B = 2; }
+    interface I { #[\Deprecated] const X = 'x'; }
+    var_dump(K::A, K::C, I::X); $k = 'K'; var_dump($k::A, constant('K::A'), defined('K::A'));
+    $r = new ReflectionClassConstant('K', 'A'); var_dump($r->isDeprecated(), $r->getValue());
+    echo DateTime::RFC7231, "\n"; var_dump((new ReflectionClassConstant('DateTimeInterface', 'RFC7231'))->isDeprecated());"#,
 ];
 
 fn oracle_path() -> Option<String> {
