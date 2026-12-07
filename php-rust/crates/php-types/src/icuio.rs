@@ -600,12 +600,13 @@ impl NumFmt {
         // SAFETY: live formatter, sized buffer.
         fill_u16(|out, cap, st| unsafe { sys::unum_toPattern(f, false, out, cap, st) }).map(|u| from_u16(&u))
     }
-    pub fn set_pattern(&mut self, pat: &[u16]) -> Result<(), UErrorCode> {
+    /// unum_applyPattern; a failure carries ICU's parse error position.
+    pub fn set_pattern(&mut self, pat: &[u16]) -> Result<(), (UErrorCode, ParseErr)> {
         let mut st = U_ZERO_ERROR;
         let mut pe = UParseError::new();
         // SAFETY: live formatter; ICU copies the pattern.
         unsafe { sys::unum_applyPattern(self.0, false, pat.as_ptr(), pat.len() as i32, &mut pe, &mut st) };
-        if st > 0 { Err(st) } else { Ok(()) }
+        if st > 0 { Err((st, pe.parts())) } else { Ok(()) }
     }
 
     pub fn locale(&self, ty: i32) -> Result<Vec<u8>, UErrorCode> {

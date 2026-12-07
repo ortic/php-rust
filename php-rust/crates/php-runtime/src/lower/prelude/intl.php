@@ -69,12 +69,19 @@ class NumberFormatter {
         $fn = self::$__quiet ?? 'NumberFormatter::__construct';
         $quiet = self::$__quiet !== null;
         self::$__quiet = null;
-        if ($this->__h !== 0) { throw new Error('NumberFormatter object is already constructed'); }
         __intl_err(0, '');
-        if ($locale !== '' && (strlen($locale) > INTL_MAX_LOCALE_LEN || __intl_loc_iso3($locale) === '')) {
+        if (strlen($locale) > INTL_MAX_LOCALE_LEN) {
+            $msg = $fn . '(): Locale string too long, should be no longer than ' . INTL_MAX_LOCALE_LEN . ' characters';
+            __intl_err(U_ILLEGAL_ARGUMENT_ERROR, $msg);
+            if (!$quiet) { throw new IntlException($msg); }
+            return;
+        }
+        if ($this->__h !== 0) { throw new Error('NumberFormatter object is already constructed'); }
+        if ($locale === '') { $locale = Locale::__default(); }
+        if (__intl_loc_iso3($locale) === '') {
             throw new ValueError($fn . '(): Argument #1 ($locale) "' . $locale . '" is invalid');
         }
-        $this->__h = __numfmt_open($locale === '' ? Locale::__default() : $locale, $style, $pattern);
+        $this->__h = __numfmt_open(Locale::__canon($locale), $style, $pattern);
         $st = __intl_status();
         if ($this->__h === 0) {
             $msg = ($pattern !== null && $st === U_INVALID_CHAR_FOUND)
@@ -213,7 +220,9 @@ class NumberFormatter {
             $what = $kind === 2 ? 'pattern' : ($kind === 1 ? 'symbol' : 'attribute value');
             return $this->__fail($fn, 'Error converting ' . $what . ' to UTF-16', U_INVALID_CHAR_FOUND);
         }
-        return __numfmt_set_text($this->__h, $kind, $tag, $value) === false ? $this->__fail($fn, $msg) : true;
+        if (__numfmt_set_text($this->__h, $kind, $tag, $value) !== false) { return true; }
+        if ($kind === 2) { $pe = __intl_pe(); $msg .= ' at line ' . $pe[0] . ', offset ' . $pe[1]; }
+        return $this->__fail($fn, $msg);
     }
     public function getLocale(int $type = ULOC_ACTUAL_LOCALE): string|false { if ($this->__h === 0) { throw new Error('Found unconstructed NumberFormatter'); }
         return $this->__getLocale('NumberFormatter::getLocale', $type);
@@ -295,6 +304,12 @@ class Collator {
         $quiet = self::$__quiet !== null;
         self::$__quiet = null;
         __intl_err(0, '');
+        if (strlen($locale) > INTL_MAX_LOCALE_LEN) {
+            $msg = $fn . '(): Locale string too long, should be no longer than ' . INTL_MAX_LOCALE_LEN . ' characters';
+            __intl_err(U_ILLEGAL_ARGUMENT_ERROR, $msg);
+            if (!$quiet) { throw new IntlException($msg); }
+            return;
+        }
         $this->__h = __coll_open($locale === '' ? Locale::__default() : $locale);
         $st = __intl_status();
         if ($this->__h === 0) {
@@ -490,6 +505,11 @@ class Locale {
         return -1;
     }
     // get_icu_value_internal → [result, value]: 1 found, -1 empty, 0 error.
+    // canonicalize_locale_string (uloc_canonicalize, the input on failure).
+    public static function __canon($loc) {
+        $c = __intl_loc_part($loc, 'canonicalize');
+        return is_string($c) && $c !== '' ? $c : $loc;
+    }
     public static function __icu($loc, $tag, $fromParse = false) {
         if (strlen($loc) > INTL_MAX_LOCALE_LEN) { return [0, null]; }
         if ($tag !== 'canonicalize') {
@@ -867,11 +887,13 @@ class Transliterator {
         return $this->__run('Transliterator::transliterate', $string, $start, $end, 0);
     }
     public function __run($fn, $string, $start, $end, $argoff) {
-        $a = 2 + $argoff; $b = 3 + $argoff;
-        if ($start < 0) { throw new ValueError($fn . "(): Argument #$a (\$start) must be greater than or equal to 0"); }
-        if ($end < -1) { throw new ValueError($fn . "(): Argument #$b (\$end) must be greater than or equal to -1"); }
+        // ext/intl numbers these as the method does even for the procedural
+        // form (whose object is set by then), naming them from its own arginfo.
+        $na = $argoff ? 'string' : 'start'; $nb = $argoff ? 'start' : 'end';
+        if ($end < -1) { throw new ValueError($fn . "(): Argument #3 (\$$nb) must be greater than or equal to -1"); }
+        if ($start < 0) { throw new ValueError($fn . "(): Argument #2 (\$$na) must be greater than or equal to 0"); }
         if ($end !== -1 && $start > $end) {
-            throw new ValueError($fn . "(): Argument #$a (\$start) must be less than or equal to argument #$b (\$end)");
+            throw new ValueError($fn . "(): Argument #2 (\$$na) must be less than or equal to argument #3 (\$end)");
         }
         $this->__reset();
         $r = __trans_run($this->__h(), $string, $start, $end);
@@ -945,9 +967,11 @@ class IntlDateFormatter {
             return;
         }
         $locale = ($locale === null || $locale === '') ? Locale::__default() : $locale;
-        if (strlen($locale) > INTL_MAX_LOCALE_LEN || __intl_loc_iso3($locale) === '') {
+        $canon = Locale::__canon($locale);
+        if (strlen($locale) > INTL_MAX_LOCALE_LEN || __intl_loc_iso3($canon) === '') {
             throw new ValueError($fn . '(): Argument #1 ($locale) "' . $locale . '" is invalid');
         }
+        $locale = $canon;
         $dateType ??= self::FULL;
         $timeType ??= self::FULL;
         $msg = null;

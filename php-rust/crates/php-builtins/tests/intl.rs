@@ -1642,3 +1642,40 @@ ValueError: IntlTimeZone::createTimeZoneIDEnumeration(): Argument #3 ($rawOffset
 TypeError: IntlGregorianCalendar::__construct(): Argument #1 ($timezoneOrYear) must be of type object|string|null, array given
 "#);
 }
+
+#[test]
+fn locale_length_canonicalization_pattern_offsets() {
+    let out = run(r#"
+ini_set('intl.use_exceptions', 0);
+$long = str_repeat('x', 200);
+var_dump(Collator::create($long), intl_get_error_message());
+var_dump(NumberFormatter::create($long, NumberFormatter::DECIMAL), intl_get_error_message());
+$f = new NumberFormatter('en', NumberFormatter::DECIMAL);
+var_dump($f->setPattern("0.0 '"), $f->getErrorMessage());
+foreach (['pt_PT.utf8', 'fr_CA@euro'] as $l) {
+    echo (new NumberFormatter($l, NumberFormatter::DECIMAL))->getLocale(), ' ', (new IntlDateFormatter($l, 3, -1, 'UTC'))->getLocale(), "\n";
+}
+$tr = Transliterator::create('latin');
+foreach ([[7, 6], [-1, -1], [0, -2]] as [$s, $e]) {
+    try { transliterator_transliterate($tr, 'str', $s, $e); } catch (ValueError $x) { echo $x->getMessage(), "\n"; }
+    try { $tr->transliterate('str', $s, $e); } catch (ValueError $x) { echo $x->getMessage(), "\n"; }
+}
+try { $f->__construct('en', 1); } catch (Error $x) { echo $x->getMessage(), ' ', intl_get_error_code(), "\n"; }
+"#);
+    assert_eq!(out, r#"NULL
+string(109) "Collator::create(): Locale string too long, should be no longer than 156 characters: U_ILLEGAL_ARGUMENT_ERROR"
+NULL
+string(116) "NumberFormatter::create(): Locale string too long, should be no longer than 156 characters: U_ILLEGAL_ARGUMENT_ERROR"
+bool(false)
+string(102) "NumberFormatter::setPattern(): Error setting pattern value at line 0, offset 0: U_PATTERN_SYNTAX_ERROR"
+pt_PT pt_PT
+fr_CA fr_CA
+transliterator_transliterate(): Argument #2 ($string) must be less than or equal to argument #3 ($end)
+Transliterator::transliterate(): Argument #2 ($start) must be less than or equal to argument #3 ($end)
+transliterator_transliterate(): Argument #2 ($string) must be greater than or equal to 0
+Transliterator::transliterate(): Argument #2 ($start) must be greater than or equal to 0
+transliterator_transliterate(): Argument #3 ($start) must be greater than or equal to -1
+Transliterator::transliterate(): Argument #3 ($end) must be greater than or equal to -1
+NumberFormatter object is already constructed 0
+"#);
+}

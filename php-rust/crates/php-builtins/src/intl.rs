@@ -356,7 +356,10 @@ pub fn numfmt_set_text(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
         with_fmt(h, |f| match kind {
             0 => f.set_text_attr(tag, &v),
             1 => f.set_symbol(tag, &v),
-            _ => f.set_pattern(&v),
+            _ => f.set_pattern(&v).map_err(|(st, pe)| {
+                PARSE_ERR.with(|e| *e.borrow_mut() = pe);
+                st
+            }),
         })
     });
     Ok(ok_or_false(r.map(|_| Zval::Bool(true))))
