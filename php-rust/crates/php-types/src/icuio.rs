@@ -658,17 +658,23 @@ pub fn wall_millis(tz: &[u16], f: [i32; 6]) -> Result<f64, UErrorCode> {
 pub struct DateFmt(*mut c_void);
 
 impl DateFmt {
-    /// `udat_open`; a non-empty pattern forces `UDAT_PATTERN` styles (ext/intl).
+    /// datefmt_ctor: `udat_open` with the styles (ICU only uses the pattern for
+    /// `UDAT_PATTERN`), then a non-empty pattern is applied as a localized one,
+    /// so the formatter keeps the styled one's locale.
     /// `gregorian` swaps in a Gregorian calendar like IntlDateFormatter::GREGORIAN.
     pub fn open(date: i32, time: i32, locale: &[u8], tz: &[u16], pattern: Option<&[u16]>, gregorian: bool) -> Result<DateFmt, UErrorCode> {
         let l = cstr(locale);
         let mut st = U_ZERO_ERROR;
-        let (pp, pl, ds, ts) = match pattern {
-            Some(p) if !p.is_empty() => (p.as_ptr(), p.len() as i32, -2, -2),
-            _ => (std::ptr::null(), 0, date, time),
+        let (pp, pl) = match pattern {
+            Some(p) if !p.is_empty() => (p.as_ptr(), p.len() as i32),
+            _ => (std::ptr::null(), 0),
         };
         // SAFETY: slices outlive the call; ICU copies what it keeps.
-        let f = unsafe { sys::udat_open(ts, ds, l.as_ptr(), tz.as_ptr(), tz.len() as i32, pp, pl, &mut st) };
+        let f = unsafe { sys::udat_open(time, date, l.as_ptr(), tz.as_ptr(), tz.len() as i32, pp, pl, &mut st) };
+        if st <= 0 && !f.is_null() && pl > 0 {
+            // SAFETY: live formatter; ICU copies the pattern.
+            unsafe { sys::udat_applyPattern(f, true, pp, pl) };
+        }
         if st > 0 || f.is_null() {
             if !f.is_null() {
                 // SAFETY: from udat_open.

@@ -1754,3 +1754,22 @@ numfmt_parse(): Argument #3 ($type) cannot be NumberFormatter::TYPE_CURRENCY con
 NumberFormatter::parse(): Argument #2 ($type) cannot be NumberFormatter::TYPE_CURRENCY constant, use NumberFormatter::parseCurrency() method instead
 "#);
 }
+
+#[test]
+fn datefmt_pattern_locale_resourcebundle_warning_index_range() {
+    let out = run(r#"
+$f = new IntlDateFormatter('ru_RU', IntlDateFormatter::FULL, IntlDateFormatter::FULL, 'UTC', null, 'd MMM');
+echo $f->getLocale(), ' ', $f->format(0), "\n";
+$r = new ResourceBundle('de_XX', null);
+var_dump(intl_get_error_code(), intl_get_error_message(), $r->getErrorCode());
+try { var_dump($r[0xFFFFFFFFF]); } catch (ValueError $e) { echo $e->getMessage(), "\n"; }
+try { var_dump($r->get(-0xFFFFFFFFF)); } catch (ValueError $e) { echo $e->getMessage(), "\n"; }
+"#);
+    assert_eq!(out, r#"ru 1 янв.
+int(-128)
+string(24) "U_USING_FALLBACK_WARNING"
+int(-128)
+Index must be between -2147483648 and 2147483647
+ResourceBundle::get(): Argument #1 ($index) index must be between -2147483648 and 2147483647
+"#);
+}

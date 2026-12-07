@@ -2903,7 +2903,12 @@ class ResourceBundle implements IteratorAggregate, Countable {
                 __intl_free($r[0]);
                 $msg = "Cannot load libICU resource '" . ($bundle ?? '(default data)') . "' without fallback from " . $locale . ' to ' . $r[2];
                 $code = $r[1];
-            } else { $this->__h = $r[0]; return; }
+            } else {
+                $this->__h = $r[0];
+                // A fallback/default warning stays visible (INTL_CTOR_CHECK_STATUS).
+                if ($r[1] < 0) { $this->__ec = $r[1]; __intl_err_raw($r[1], ''); }
+                return;
+            }
         }
         __intl_err($code, $fn . '(): ' . $msg);
         if (!$quiet) { throw new IntlException($fn . '(): ' . $msg); }
@@ -2961,11 +2966,17 @@ class ResourceBundle implements IteratorAggregate, Countable {
         }
         $f = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 2)[1] ?? [];
         $fn = isset($f['function']) ? (isset($f['class']) ? $f['class'] . '::' : '') . $f['function'] : 'main';
+        if (is_int($offset) && ($offset < -2147483648 || $offset > 2147483647)) {
+            throw new ValueError('Index must be between -2147483648 and 2147483647');
+        }
         return $this->__fetch($fn, $offset, true);
     }
     public function get(string|int $index, bool $fallback = true): mixed { if ($this->__h === 0) { throw new Error('Found unconstructed ResourceBundle'); } return $this->__getAt('ResourceBundle::get', $index, $fallback, 1); }
     public function __getAt($fn, $index, $fallback, $n) {
         if ($index === '') { throw new ValueError($fn . '(): Argument #' . $n . ' ($index) must not be empty'); }
+        if (is_int($index) && ($index < -2147483648 || $index > 2147483647)) {
+            throw new ValueError($fn . '(): Argument #' . $n . ' ($index) index must be between -2147483648 and 2147483647');
+        }
         return $this->__fetch($fn, $index, $fallback);
     }
     public function count(): int { if ($this->__h === 0) { throw new Error('Found unconstructed ResourceBundle'); } return __rb(1, $this->__h); }
