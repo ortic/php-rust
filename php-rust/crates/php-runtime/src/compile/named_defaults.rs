@@ -28,6 +28,8 @@ pub(super) fn builtin_param_default(name: &[u8], idx: usize) -> Option<ExprKind>
         (b"debug_backtrace", 0) => i(1),
         (b"http_build_query", 1) => s(b""),
         (b"http_build_query", 2) => Some(ExprKind::Null),
+        // preg_match/preg_match_all($pattern, $subject, &$matches, $flags = 0, $offset = 0)
+        (b"preg_match" | b"preg_match_all", 3) => i(0),
         _ => None,
     }
 }
@@ -41,4 +43,23 @@ pub(super) fn fill_holes(bname: &[u8], slots: &mut [Option<Expr>], line: u32) {
             *slot = builtin_param_default(bname, i).map(|kind| Expr { line, kind });
         }
     }
+}
+
+/// The index of a by-reference out-param (`preg_match`'s `&$matches`) that
+/// the call skips while naming a later parameter (`offset: 3`): it must be
+/// bound to a scratch variable, as php fills it anyway.
+pub(super) fn skipped_out_param(bname: &[u8], argc: usize, named: &[(Box<[u8]>, Expr)], pnames: &[&[u8]]) -> Option<usize> {
+    let (_, oi) = crate::vm::host_builtin_out_param(bname)?;
+    let named_at = |n: &[u8]| pnames.iter().position(|p| *p == n);
+    let later = named.iter().any(|(n, _)| named_at(n).is_some_and(|i| i > oi));
+    (argc <= oi && later && !named.iter().any(|(n, _)| named_at(n) == Some(oi))).then_some(oi)
+}
+
+/// `named` plus `pnames[oi] => $scratch` for a [`skipped_out_param`].
+pub(super) fn with_scratch(named: &[(Box<[u8]>, Expr)], scratch: Option<(usize, crate::hir::Slot)>, pnames: &[&[u8]], line: u32) -> Vec<(Box<[u8]>, Expr)> {
+    let mut v = named.to_vec();
+    if let Some((oi, slot)) = scratch {
+        v.push((pnames[oi].into(), Expr { line, kind: ExprKind::Var(slot) }));
+    }
+    v
 }

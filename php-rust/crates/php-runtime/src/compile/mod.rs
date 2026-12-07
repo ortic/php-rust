@@ -1744,6 +1744,7 @@ fn builtin_param_names(name: &[u8]) -> Option<&'static [&'static [u8]]> {
         b"mb_substr" => &[b"string", b"start", b"length", b"encoding"],
         b"mb_strtolower" | b"mb_strtoupper" => &[b"string", b"encoding"],
         b"preg_split" => &[b"pattern", b"subject", b"limit", b"flags"],
+        b"preg_match" | b"preg_match_all" => &[b"pattern", b"subject", b"matches", b"flags", b"offset"],
         b"preg_quote" => &[b"str", b"delimiter"],
         b"file_get_contents" => {
             &[b"filename", b"use_include_path", b"context", b"offset", b"length"]
