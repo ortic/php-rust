@@ -1768,7 +1768,7 @@ class Spoofchecker {
 
 // MessageFormatter over icu::MessageFormat (the C++ shim behind __msgfmt).
 // Argument conversion follows msgformat_helpers.cpp: the kind each argument
-// takes comes from the pattern (0 string, 1 double, 2 int32, 4 date);
+// takes comes from the pattern (0 string, 1 double, 2 int32, 3 int64, 4 date);
 // arguments the pattern does not use pass through by PHP type. The static
 // formatMessage/parseMessage keep ext/intl's global-error quirk: a creation
 // failure replaces only the message, success clears only the code.
@@ -1871,6 +1871,12 @@ class MessageFormatter {
                     return $this->__fail($fn, 'Found PHP ' . (is_int($v) ? 'integer' : 'float') . ' with absolute value too large for 32 bit integer argument', U_ILLEGAL_ARGUMENT_ERROR);
                 }
                 $c = [2, (int)$v];
+            } elseif ($kind === 3) {
+                // A named `{x,number,integer}` (msgformat_helpers.cpp kInt64): floats truncate.
+                if (is_float($v) && ($v >= 9.2233720368547758E+18 || $v < -9.2233720368547758E+18)) {
+                    return $this->__fail($fn, 'Found PHP float with absolute value too large for 64 bit integer argument', U_ILLEGAL_ARGUMENT_ERROR);
+                }
+                $c = [3, (int)$v];
             } else {
                 if (is_int($v) || is_float($v)) { $ms = $v * 1000.0; }
                 elseif (is_string($v) && is_numeric($v)) { $ms = ($v + 0) * 1000.0; }

@@ -1924,3 +1924,55 @@ bool(false)
 61003f00e900 aé
 "#);
 }
+
+#[test]
+fn msgfmt_named_integer_is_int64() {
+    // msgformat_helpers.cpp: a NAMED `{x,number,integer}` (exact style text)
+    // converts to int64 (floats and numeric strings truncate, too large floats
+    // fail); numbered ones use ICU's int32; other styles stay doubles.
+    let out = run(r#"
+foreach (["{a,number,integer}", "{a,number, integer }", "{0,number,integer}", "{a,number,INTEGER}"] as $p)
+  foreach ([1336317965.5, "7.9 x", "-2.5", 2**62, 1e30] as $v) { $r = MessageFormatter::formatMessage("en_US", $p, $p[1] === '0' ? [$v] : ['a' => $v]); var_dump($r, intl_get_error_message()); }
+"#);
+    assert_eq!(out, r#"string(13) "1,336,317,965"
+string(12) "U_ZERO_ERROR"
+string(1) "7"
+string(12) "U_ZERO_ERROR"
+string(2) "-2"
+string(12) "U_ZERO_ERROR"
+string(25) "4,611,686,018,427,387,904"
+string(12) "U_ZERO_ERROR"
+bool(false)
+string(134) "MessageFormatter::formatMessage(): Found PHP float with absolute value too large for 64 bit integer argument: U_ILLEGAL_ARGUMENT_ERROR"
+string(13) "1,336,317,966"
+string(122) "MessageFormatter::formatMessage(): Found PHP float with absolute value too large for 64 bit integer argument: U_ZERO_ERROR"
+string(1) "8"
+string(122) "MessageFormatter::formatMessage(): Found PHP float with absolute value too large for 64 bit integer argument: U_ZERO_ERROR"
+string(2) "-2"
+string(122) "MessageFormatter::formatMessage(): Found PHP float with absolute value too large for 64 bit integer argument: U_ZERO_ERROR"
+string(25) "4,611,686,018,427,388,000"
+string(122) "MessageFormatter::formatMessage(): Found PHP float with absolute value too large for 64 bit integer argument: U_ZERO_ERROR"
+string(41) "1,000,000,000,000,000,000,000,000,000,000"
+string(122) "MessageFormatter::formatMessage(): Found PHP float with absolute value too large for 64 bit integer argument: U_ZERO_ERROR"
+string(13) "1,336,317,965"
+string(122) "MessageFormatter::formatMessage(): Found PHP float with absolute value too large for 64 bit integer argument: U_ZERO_ERROR"
+string(1) "7"
+string(122) "MessageFormatter::formatMessage(): Found PHP float with absolute value too large for 64 bit integer argument: U_ZERO_ERROR"
+string(2) "-2"
+string(122) "MessageFormatter::formatMessage(): Found PHP float with absolute value too large for 64 bit integer argument: U_ZERO_ERROR"
+bool(false)
+string(136) "MessageFormatter::formatMessage(): Found PHP integer with absolute value too large for 32 bit integer argument: U_ILLEGAL_ARGUMENT_ERROR"
+bool(false)
+string(134) "MessageFormatter::formatMessage(): Found PHP float with absolute value too large for 32 bit integer argument: U_ILLEGAL_ARGUMENT_ERROR"
+string(13) "1,336,317,966"
+string(122) "MessageFormatter::formatMessage(): Found PHP float with absolute value too large for 32 bit integer argument: U_ZERO_ERROR"
+string(1) "8"
+string(122) "MessageFormatter::formatMessage(): Found PHP float with absolute value too large for 32 bit integer argument: U_ZERO_ERROR"
+string(2) "-2"
+string(122) "MessageFormatter::formatMessage(): Found PHP float with absolute value too large for 32 bit integer argument: U_ZERO_ERROR"
+string(25) "4,611,686,018,427,388,000"
+string(122) "MessageFormatter::formatMessage(): Found PHP float with absolute value too large for 32 bit integer argument: U_ZERO_ERROR"
+string(41) "1,000,000,000,000,000,000,000,000,000,000"
+string(122) "MessageFormatter::formatMessage(): Found PHP float with absolute value too large for 32 bit integer argument: U_ZERO_ERROR"
+"#);
+}

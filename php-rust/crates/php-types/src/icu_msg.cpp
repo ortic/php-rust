@@ -57,7 +57,7 @@ const char *phpr_msg_locale(const void *m) { return static_cast<const MessageFor
 // The argument names (NUL-separated into `names`) and the kind ext/intl
 // converts each to, from the pattern (umsg_get_arg_types): no type and
 // select → string; date/time → date; number "integer" → int32 for numbered
-// patterns (ICU's own arg type list), double for named ones; every other
+// patterns (ICU's own arg type list), int64 for named ones; every other
 // number/spellout/ordinal/duration/choice/plural/selectordinal → double.
 // First occurrence wins. Returns the count, or -1 if a buffer is too small.
 int32_t phpr_msg_args(const void *m, UChar *names, int32_t cap, int32_t *used, int32_t *kinds, int32_t maxn,
@@ -77,13 +77,17 @@ int32_t phpr_msg_args(const void *m, UChar *names, int32_t cap, int32_t *used, i
         switch (p.getArgType()) {
         case UMSGPAT_ARG_TYPE_SIMPLE: {
             UnicodeString type = mp.getSubstring(mp.getPart(i + 2));
-            UnicodeString style;
+            UnicodeString style, raw;
             if (mp.getPart(i + 3).getType() == UMSGPAT_PART_TYPE_ARG_STYLE) {
-                style = mp.getSubstring(mp.getPart(i + 3));
+                raw = mp.getSubstring(mp.getPart(i + 3));
+                style = raw;
                 style.trim();
             }
             if (type.caseCompare(UnicodeString("number"), 0) == 0) {
-                kind = (!named && style.caseCompare(UnicodeString("integer"), 0) == 0) ? 2 : 1;
+                // Numbered: ICU's own arg type list (int32); named: ext/intl's
+                // exact "integer" style → int64 (truncates "1.5 str" → 1).
+                if (!named) kind = style.caseCompare(UnicodeString("integer"), 0) == 0 ? 2 : 1;
+                else kind = raw == UnicodeString("integer") ? 3 : 1;
             } else if (type.caseCompare(UnicodeString("date"), 0) == 0 ||
                        type.caseCompare(UnicodeString("time"), 0) == 0) {
                 kind = 4;
