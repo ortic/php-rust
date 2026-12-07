@@ -359,12 +359,18 @@ class Collator {
         return (is_numeric($a) ? $a + 0 : (float)$a) <=> (is_numeric($b) ? $b + 0 : (float)$b);
     }
     public function __cmpString($a, $b) { return (int)__coll_cmp($this->__h, (string)$a, (string)$b); }
+    // collator_regular_compare_function: objects become strings; two strings
+    // compare with ICU unless both are numeric; otherwise numeric strings turn
+    // into numbers (collator_normalize_sort_argument) and PHP compares.
     public function __cmpRegular($a, $b) {
+        if (is_object($a)) { $a = (string)$a; }
+        if (is_object($b)) { $b = (string)$b; }
         if (is_string($a) && is_string($b)) {
-            if (is_numeric($a) && is_numeric($b)) { return $a <=> $b; }
+            if (is_numeric($a) && is_numeric($b)) { return ($a + 0) <=> ($b + 0); }
             return (int)__coll_cmp($this->__h, $a, $b);
         }
-        if (is_string($a) || is_string($b)) { return (int)__coll_cmp($this->__h, (string)$a, (string)$b); }
+        if (is_string($a) && is_numeric($a)) { $a = $a + 0; }
+        if (is_string($b) && is_numeric($b)) { $b = $b + 0; }
         return $a <=> $b;
     }
     public function __cmpKey($a, $b) { return strcmp($a[0], $b[0]); }

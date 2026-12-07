@@ -1773,3 +1773,19 @@ Index must be between -2147483648 and 2147483647
 ResourceBundle::get(): Argument #1 ($index) index must be between -2147483648 and 2147483647
 "#);
 }
+
+#[test]
+fn collator_sort_regular_mixed_types() {
+    let out = run(r#"
+$c = new Collator('en_US');
+foreach ([[5, '30', 2], ['b', 10, '9', 'a'], ['10', '9', 'x', 1.5], [true, 'abc', 0, null]] as $a) {
+    $s = $a; $c->sort($s); echo json_encode($s), ' ';
+    $s = $a; $c->asort($s); echo json_encode($s), "\n";
+}
+"#);
+    assert_eq!(out, r#"[2,5,"30"] {"2":2,"0":5,"1":"30"}
+["9",10,"a","b"] {"2":"9","1":10,"3":"a","0":"b"}
+[1.5,"9","10","x"] {"3":1.5,"1":"9","0":"10","2":"x"}
+[0,null,true,"abc"] {"2":0,"3":null,"0":true,"1":"abc"}
+"#);
+}
