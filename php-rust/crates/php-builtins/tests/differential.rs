@@ -135,6 +135,12 @@ print_r(new ReflectionClassConstant("DateTimeInterface", "ATOM")); echo "\n";
 $r = new ReflectionFunction('strlen'); var_dump($r); var_dump((array)$r); echo json_encode($r), "\n"; var_dump(get_object_vars($r));
 $m = new ReflectionMethod('ArrayObject', 'count'); var_dump($m);
 var_dump(new ReflectionClass('ArrayObject'), new ReflectionProperty('Exception', 'message'));"#,
+    // ReflectionMethod::$class is the DECLARING class; invoke/static still use the reflected one
+    r#"class P { function f() {} } class C extends P {} class E extends Exception {}
+trait T { static function s() { return static::class; } private function p() { return 'p'; } } class U { use T; } class V extends U {}
+foreach ([['C', 'f'], ['E', 'getMessage'], ['V', 's'], ['V', 'p']] as [$c, $m]) { $r = new ReflectionMethod($c, $m); echo $r->class, ' ', $r->getDeclaringClass()->name, "\n"; }
+echo (new ReflectionMethod('V', 's'))->invoke(null), ' ', (new ReflectionMethod('V', 'p'))->invoke(new V), "\n";
+echo count(array_filter((new ReflectionClass('V'))->getMethods(), fn($m) => $m->class === 'V')), "\n";"#,
 ];
 
 fn oracle_path() -> Option<String> {
