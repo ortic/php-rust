@@ -168,6 +168,16 @@ echo json_encode((new ReflectionProperty('A', 's'))->getValue()), ' ', json_enco
 $r = new ReflectionProperty('A', 's'); $r->setValue(null, [2]); echo json_encode($r->getValue()), "\n";"#,
     // possessive counted repetition `X{n,m}+` never gives back (not `(?:X{n,m})+`)
     r#"foreach (['/^\d{1,3}+,/', '/^(?:\d{1,3}+)?,/', '/^\d{1,3}+\d/', '/(?:ab){1,2}+b/', '/^-?(?:\d{1,3}+)?(?:(?:,\d{3})++|\d*+)(?:\.\d*+)?$/'] as $rx) { echo preg_match($rx, '-123456,789.66'), preg_match($rx, '123456,'), preg_match($rx, '1,234.5'), ' '; } echo "\n";"#,
+    // inside a running error handler, only a handler it installs itself sees nested diagnostics
+    r#"set_error_handler(function ($n, $m) {
+    echo "outer: $m\n";
+    set_error_handler(static function () {}); try { $p = @unserialize('xx'); $q = unserialize('yy'); } finally { restore_error_handler(); }
+    set_error_handler(function ($n2, $m2) { echo "inner: $m2\n"; return true; }); echo $undefinedInner; restore_error_handler();
+    if ($m === 'keep') { set_error_handler(function ($n3, $m3) { echo "kept: $m3\n"; return true; }); }
+    return true;
+});
+trigger_error('dep', E_USER_DEPRECATED); echo $undefinedOuter; trigger_error('keep', E_USER_NOTICE); trigger_error('after', E_USER_NOTICE);
+restore_error_handler(); var_dump(set_error_handler(null)); echo "end\n";"#,
 ];
 
 fn oracle_path() -> Option<String> {

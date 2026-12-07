@@ -754,7 +754,7 @@ pub fn vm_new<'m>(
         last_error: None,
         exception_handlers: Vec::new(),
         error_handlers: Vec::new(),
-        in_error_handler: false,
+        in_error_handler: None,
         final_flush: false,
         diag_from_caller: None,
         suppress_depth: 0,
@@ -3211,9 +3211,11 @@ pub struct Vm<'m> {
     /// `restore_error_handler` pops; `set_error_handler` pushes and returns the
     /// previously-active handler.
     error_handlers: Vec<(Zval, i64)>,
-    /// Re-entrancy guard: while a user error handler is running, a diagnostic it
-    /// raises is *not* routed back into the handler (it default-renders instead).
-    in_error_handler: bool,
+    /// Re-entrancy guard: the `error_handlers` depth when the running user
+    /// error handler was entered. Like Zend (which clears the handler slot for
+    /// the call), a diagnostic it raises reaches only a handler it installed
+    /// itself (deeper than this); otherwise it default-renders.
+    in_error_handler: Option<usize>,
     /// Set true once `run()` returns (in [`run_module`]): the final flush,
     /// `render_fatal`, and shutdown destructors must render raw and never call a
     /// user error handler. Load-bearing guard in [`Vm::raise_diagnostic`].
@@ -3880,7 +3882,7 @@ impl<'m> Vm<'m> {
         self.exception_handlers.clear();
         self.error_handlers.clear();
         self.last_error = None;
-        self.in_error_handler = false;
+        self.in_error_handler = None;
         self.final_flush = false;
         // NOTE: DO NOT reset uncaught_throwable (AMEND-2: Pedersen binding R1 from WP-76)
         // Exception state must persist until M3 handler reads/logs it
@@ -5949,7 +5951,7 @@ impl<'m> Vm<'m> {
     /// that throws propagates as `Err`. `error_reporting` does NOT gate routing — the
     /// handler is invoked even under `error_reporting(0)`.
     fn route_to_handler(&mut self, errno: i64, message: &str, line: Line) -> Result<Option<bool>, PhpError> {
-        let active = if !self.final_flush && !self.in_error_handler {
+        let active = if !self.final_flush && self.in_error_handler.is_none_or(|floor| self.error_handlers.len() > floor) {
             self.error_handlers
                 .last()
                 // `set_error_handler(null, …)` pushes a null entry: the engine
@@ -5971,9 +5973,15 @@ impl<'m> Vm<'m> {
             Zval::Str(PhpStr::new(hfile)),
             Zval::Long(hline as i64),
         ];
-        self.in_error_handler = true;
+        let floor = self.error_handlers.len();
+        let outer = self.in_error_handler.replace(floor);
         let r = self.call_callable(handler, args);
-        self.in_error_handler = false;
+        self.in_error_handler = outer;
+        // A handler left installed by the running one replaces it (Zend drops
+        // the original): what lies under the new one is "no handler".
+        if self.error_handlers.len() > floor {
+            self.error_handlers[floor - 1].0 = Zval::Null;
+        }
         let r = r?; // the handler threw — propagate to the faulting statement.
         // Oracle-confirmed: ONLY a literal boolean `false` lets the default handler
         // run; `null` (incl. no return), `0`, `''` — anything else — suppresses.
