@@ -1722,22 +1722,41 @@ class MessageFormatter {
     }
     public function __doFormat($fn, $values) {
         if ($this->__kinds === null) {
-            $this->__kinds = [];
-            foreach (__msgfmt(1, $this->__h) ?: [] as [$n, $k]) { $this->__kinds[$n] = $k; }
+            // umsg_parse_format: one type per argument across the pattern.
+            $kinds = [];
+            $list = __msgfmt(1, $this->__h);
+            if ($list === false && __intl_status() === 65804) { // U_ARGUMENT_TYPE_MISMATCH
+                return $this->__fail($fn, 'Inconsistent types declared for an argument', 65804);
+            }
+            foreach ($list ?: [] as [$n, $k]) { $kinds[$n] = $k; }
+            $this->__kinds = $kinds;
         }
         if (!$this->__tz) { __msgfmt(6, $this->__h, date_default_timezone_get()); $this->__tz = true; }
         $names = []; $vals = [];
         foreach ($values as $key => $v) {
+            // umsg_format_helper's key checks.
+            if (is_int($key) && ($key < 0 || $key > 2147483647)) {
+                return $this->__fail($fn, 'Found negative or too large array key', U_ILLEGAL_ARGUMENT_ERROR);
+            }
             $key = (string)$key;
+            if (!preg_match('//u', $key)) {
+                return $this->__fail($fn, "Invalid UTF-8 data in argument key: '" . $key . "'", U_INVALID_CHAR_FOUND);
+            }
             $kind = $this->__kinds[$key] ?? null;
             if ($kind === null) {
                 if (is_float($v)) { $c = [1, $v]; }
                 elseif (is_int($v) || is_bool($v) || $v === null) { $c = [3, (int)$v]; }
                 elseif (is_string($v) || is_object($v)) { $c = [0, (string)$v]; }
                 else { return $this->__fail($fn, "No strategy to convert the value given for the argument with key '" . $key . "' is available", U_ILLEGAL_ARGUMENT_ERROR); }
+                if ($c[0] === 0 && !preg_match('//u', $c[1])) {
+                    return $this->__fail($fn, "Invalid UTF-8 data in string argument: '" . $c[1] . "'", U_INVALID_CHAR_FOUND);
+                }
             } elseif ($kind === 0) {
                 if (is_array($v)) { __warning_from_caller('Array to string conversion'); $v = 'Array'; }
                 $c = [0, (string)$v];
+                if (!preg_match('//u', $c[1])) {
+                    return $this->__fail($fn, "Invalid UTF-8 data in string argument: '" . $c[1] . "'", U_INVALID_CHAR_FOUND);
+                }
             } elseif ($kind === 1) {
                 $c = [1, is_float($v) ? $v : (float)$v];
             } elseif ($kind === 2) {

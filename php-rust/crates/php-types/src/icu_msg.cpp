@@ -73,9 +73,6 @@ int32_t phpr_msg_args(const void *m, UChar *names, int32_t cap, int32_t *used, i
         const MessagePattern::Part &p = mp.getPart(i);
         if (p.getType() != UMSGPAT_PART_TYPE_ARG_START) continue;
         UnicodeString name = mp.getSubstring(mp.getPart(i + 1));
-        bool dup = false;
-        for (auto &s : seen) dup = dup || s == name;
-        if (dup) continue;
         int32_t kind = 0;
         switch (p.getArgType()) {
         case UMSGPAT_ARG_TYPE_SIMPLE: {
@@ -102,6 +99,14 @@ int32_t phpr_msg_args(const void *m, UChar *names, int32_t cap, int32_t *used, i
             break;
         default:
             kind = 0;
+        }
+        // A repeated argument keeps its first entry; a named one declared with
+        // another type is ext/intl's "Inconsistent types" (umsg_parse_format).
+        int32_t prev = -1;
+        for (size_t j = 0; j < seen.size(); j++) if (seen[j] == name) prev = kinds[j];
+        if (prev >= 0) {
+            if (named && prev != kind) { *st = U_ARGUMENT_TYPE_MISMATCH; return 0; }
+            continue;
         }
         if (n >= maxn || pos + name.length() + 1 > cap) return -1;
         name.extract(names + pos, cap - pos, *st);

@@ -1523,3 +1523,42 @@ NULL
 string(148) "Transliterator::createFromRules(): unable to create ICU transliterator from rules (parse error at offset 0, before or at "ffff"): U_MISSING_OPERATOR"
 "#);
 }
+
+#[test]
+fn message_formatter_format_argument_checks() {
+    let out = run(r#"
+set_error_handler(function ($n, $s) { echo "E$n: $s\n"; return true; });
+$cases = [
+  ['{a,number} {a,date}', ['a' => 1]],
+  ['{0} {1}', [-1 => 'x']],
+  ['{0}', [0 => "\xff"]],
+  ['{a}', ["\xffb" => 'x']],
+  ['{0}', [0 => [1]]],
+  ['{a} {a}', ['a' => 'ok']],
+];
+foreach ($cases as [$p, $v]) {
+    $mf = new MessageFormatter('en_US', $p);
+    var_dump($mf->format($v), intl_get_error_code(), strtr(intl_get_error_message(), "\xff", '?'));
+}
+"#);
+    assert_eq!(out, r#"bool(false)
+int(65804)
+string(97) "MessageFormatter::format(): Inconsistent types declared for an argument: U_ARGUMENT_TYPE_MISMATCH"
+bool(false)
+int(1)
+string(91) "MessageFormatter::format(): Found negative or too large array key: U_ILLEGAL_ARGUMENT_ERROR"
+bool(false)
+int(10)
+string(92) "MessageFormatter::format(): Invalid UTF-8 data in string argument: '?': U_INVALID_CHAR_FOUND"
+bool(false)
+int(10)
+string(90) "MessageFormatter::format(): Invalid UTF-8 data in argument key: '?b': U_INVALID_CHAR_FOUND"
+E2: Array to string conversion
+string(5) "Array"
+int(0)
+string(12) "U_ZERO_ERROR"
+string(5) "ok ok"
+int(0)
+string(12) "U_ZERO_ERROR"
+"#);
+}
