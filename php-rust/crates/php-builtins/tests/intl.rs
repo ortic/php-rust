@@ -1424,3 +1424,41 @@ array(0) {
 int(2)
 "#);
 }
+
+#[test]
+fn grapheme_icu_search_substr_levenshtein() {
+    let out = run(r#"
+$h = "aa\u{030A}bco\u{0308}o";
+var_dump(grapheme_strpos($h, 'o'), grapheme_stripos("ABC\u{00C9}", "\u{00E9}"), grapheme_strrpos($h, 'o', -2), grapheme_strripos("x\u{00E9}y\u{00C9}", "\u{00E9}"));
+var_dump(grapheme_strstr("e\u{0301}x\u{00E9}pe\u{0301}x", "\u{00E9}"), grapheme_stristr("😀abc😀abc", 'BC', true), grapheme_strstr("😀😀abc", 'c'));
+var_dump(grapheme_substr("ñaño", 1, -1), grapheme_substr("ñaño", -10, 2), grapheme_substr("abc", 5), grapheme_strlen("e\u{0301}\r\n"), grapheme_strlen("\xff"));
+var_dump(grapheme_strpos(haystack: "Straße", needle: "SS", locale: "de"), grapheme_stripos("istanbul", "İ", 0, "tr"), grapheme_levenshtein("ñu", "nu", locale: "en"));
+foreach ([fn() => grapheme_strpos("ab", "a", 5), fn() => grapheme_levenshtein("a", "b", 0), fn() => grapheme_substr("x", 1, 1, "a\0b"), fn() => grapheme_extract("abc", -1, 9)] as $f) {
+    try { var_dump($f()); } catch (ValueError $e) { echo $e->getMessage(), "\n"; }
+}
+var_dump(grapheme_extract("abc", 1, 0, 7, $n), $n, intl_get_error_message());
+"#);
+    assert_eq!(out, r#"int(5)
+int(3)
+bool(false)
+int(3)
+string(11) "éxépéx"
+string(6) "😀ab"
+string(0) ""
+string(3) "añ"
+string(3) "ña"
+string(0) ""
+int(2)
+NULL
+bool(false)
+int(0)
+int(1)
+grapheme_strpos(): Argument #3 ($offset) must be contained in argument #1 ($haystack)
+grapheme_levenshtein(): Argument #3 ($insertion_cost) must be greater than 0 and less than or equal to 1073741823
+grapheme_substr(): Argument #4 ($locale) must not contain any null bytes
+grapheme_extract(): Argument #3 ($type) must be one of GRAPHEME_EXTR_COUNT, GRAPHEME_EXTR_MAXBYTES, or GRAPHEME_EXTR_MAXCHARS
+bool(false)
+int(7)
+string(75) "grapheme_extract(): start not contained in string: U_ILLEGAL_ARGUMENT_ERROR"
+"#);
+}

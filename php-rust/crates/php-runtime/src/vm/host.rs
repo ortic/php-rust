@@ -4501,7 +4501,7 @@ impl<'m> super::Vm<'m> {
             let argstr = bt
                 .args
                 .iter()
-                .map(format_bt_arg)
+                .map(|a| format_bt_arg(a, self.bt_str_max()))
                 .collect::<Vec<_>>()
                 .join(", ");
             s.push_str(&format!("#{n} {file}({}): {callee}({argstr})\n", bt.line));

@@ -508,17 +508,13 @@ pub fn registry() -> Registry {
     add(b"mb_internal_encoding", mbstring::mb_internal_encoding);
     add(b"mb_encode_numericentity", mbstring::mb_encode_numericentity);
     add(b"mb_decode_numericentity", mbstring::mb_decode_numericentity);
-    add(b"grapheme_strlen", grapheme::grapheme_strlen);
-    add(b"grapheme_substr", grapheme::grapheme_substr);
     add(b"grapheme_str_split", grapheme::grapheme_str_split);
-    add(b"grapheme_strpos", grapheme::grapheme_strpos);
-    add(b"grapheme_stripos", grapheme::grapheme_stripos);
-    add(b"grapheme_strrpos", grapheme::grapheme_strrpos);
-    add(b"grapheme_strripos", grapheme::grapheme_strripos);
-    add(b"grapheme_strstr", grapheme::grapheme_strstr);
-    add(b"grapheme_stristr", grapheme::grapheme_stristr);
-    add(b"grapheme_levenshtein", grapheme::grapheme_levenshtein);
     add(b"__grapheme_extract", grapheme::grapheme_extract_host);
+    add(b"__gr_ascii", grapheme::gr_ascii);
+    add(b"__gr_count", grapheme::gr_count);
+    add(b"__gr_search", grapheme::gr_search);
+    add(b"__gr_substr", grapheme::gr_substr);
+    add(b"__gr_lev", grapheme::gr_lev);
     // ext/intl over the system ICU (intl.rs → php_types::icuio); the classes
     // and numfmt_*/collator_*/locale_* functions live in lower/prelude/intl.php.
     add(b"intl_get_error_code", intl::intl_get_error_code);

@@ -12,6 +12,8 @@ use php_builtins::registry;
 use php_runtime::run_source_with;
 
 const CORPUS: &[&str] = &[
+    // zend.exception_string_param_max_len bounds the string args a trace shows
+    "function f($s) { throw new Exception; } foreach ([0, 4, 15] as $m) { ini_set('zend.exception_string_param_max_len', (string)$m); try { f('abcdefghijklmnopqrstu'); } catch (Exception $e) { echo strstr($e->getTraceAsString(), 'f('), \"\\n\"; } }",
     // function names are case-insensitive: static, namespaced, spread, dynamic and callback calls of builtins
     "namespace N { echo STRLEN('ab'), Count([1]), StrRev(...['xy']), \\StrToUpper('q'); } namespace { $f = 'StrToUpper'; echo $f('w'), Call_User_Func('STRREV', 'abc'), array_map('UCFirst', ['z'])[0]; var_dump(function_exists('STRLEN'), is_callable('Print_R')); Print_R([1]); }",
     // anonymous class names: parent, else first interface, else `class` (zend_generate_anon_class_name)

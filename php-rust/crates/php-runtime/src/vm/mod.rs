@@ -13650,7 +13650,7 @@ impl<'m> Vm<'m> {
             s.extend_from_slice(fname);
             s.push(b'(');
             let joined =
-                frame_args.iter().map(format_bt_arg).collect::<Vec<_>>().join(", ");
+                frame_args.iter().map(|a| format_bt_arg(a, self.bt_str_max())).collect::<Vec<_>>().join(", ");
             s.extend_from_slice(joined.as_bytes());
             s.extend_from_slice(b")\n");
 
@@ -15469,7 +15469,7 @@ fn allowed_targets_str(flags: i64) -> String {
 /// Format one argument the way `debug_print_backtrace` does: scalars literal,
 /// a string single-quoted and truncated to 15 bytes + `...`, arrays as `Array`,
 /// objects/closures/generators as `Object(Class)`, resources as `Resource id #N`.
-fn format_bt_arg(v: &Zval) -> String {
+fn format_bt_arg(v: &Zval, max: usize) -> String {
     match v {
         Zval::Undef | Zval::Null | Zval::ArgPlace(_) => "NULL".to_string(),
         Zval::Bool(true) => "true".to_string(),
@@ -15478,8 +15478,8 @@ fn format_bt_arg(v: &Zval) -> String {
         Zval::Double(d) => String::from_utf8_lossy(&php_types::dtoa::double_to_precision(*d, 14)).into_owned(),
         Zval::Str(s) => {
             let b = s.as_bytes();
-            let shown = if b.len() > 15 {
-                format!("{}...", String::from_utf8_lossy(&b[..15]))
+            let shown = if b.len() > max {
+                format!("{}...", String::from_utf8_lossy(&b[..max]))
             } else {
                 String::from_utf8_lossy(b).into_owned()
             };
@@ -15491,7 +15491,7 @@ fn format_bt_arg(v: &Zval) -> String {
         Zval::Generator(_) => "Object(Generator)".to_string(),
         Zval::Resource(r) => format!("Resource id #{}", r.borrow().id),
         Zval::WeakHandle(_) => "Object(WeakReference)".to_string(),
-        Zval::Ref(rc) => format_bt_arg(&rc.borrow()),
+        Zval::Ref(rc) => format_bt_arg(&rc.borrow(), max),
     }
 }
 

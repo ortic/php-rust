@@ -167,6 +167,8 @@ impl IniTable {
         // The cycle-collector switch (WP-46): honoured live — gc_enable()/
         // gc_disable() mirror here, and an ini_set lands in Vm::gc_enabled.
         add("zend.enable_gc", "1", INI_ALL, true, false);
+        // Trace string-argument truncation (format_bt_arg reads it live).
+        add("zend.exception_string_param_max_len", "15", INI_ALL, true, true);
         // Diagnostics-display directives (CLI defaults; the web SAPI swaps in
         // its own at request init — html_errors=1, output_buffering=4096).
         // html_errors/display_errors/log_errors are honoured by the render
@@ -744,6 +746,12 @@ impl<'m> Vm<'m> {
     /// Set a directive's local value directly — the session module's setters
     /// (`session_name`, start options, cookie params) already ran their own
     /// guards and validation, so no freeze/access checks re-apply here.
+    /// `zend.exception_string_param_max_len`: the bytes of a string argument
+    /// a stack trace shows before `...` (php clamps it to 0..=1000000).
+    pub(super) fn bt_str_max(&self) -> usize {
+        let v = self.ini.get(b"zend.exception_string_param_max_len").unwrap_or(b"15");
+        std::str::from_utf8(v).ok().and_then(|s| s.trim().parse::<i64>().ok()).unwrap_or(15).clamp(0, 1_000_000) as usize
+    }
     pub(super) fn ini_set_local(&mut self, name: &[u8], value: Vec<u8>) {
         let value = normalize_bool_ini(name, value);
         if let Some(e) = self.ini.0.get_mut(name) {

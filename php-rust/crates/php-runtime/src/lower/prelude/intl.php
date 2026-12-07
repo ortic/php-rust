@@ -1421,12 +1421,159 @@ class IntlChar {
     }
 }
 
+// grapheme_string.c (php 8.5.7): argument checks and ASCII fast paths here,
+// the UTF-16 paths in ICU (__gr_*, php_types::icuio::graph). None of these
+// reset the intl error.
+function __gr_fail($fn, $r) {
+    if ($r === -3) { throw new ValueError($fn . '(): Argument #3 ($offset) must be contained in argument #1 ($haystack)'); }
+    __intl_err($r[0], $fn . '(): ' . $r[1]);
+}
+// OUTSIDE_STRING
+function __gr_outside($fn, $offset, $len) {
+    if ($offset <= -2147483648 || $offset > 2147483647 || ($offset < 0 ? -$offset > $len : $offset > $len)) {
+        throw new ValueError($fn . '(): Argument #3 ($offset) must be contained in argument #1 ($haystack)');
+    }
+}
+function __gr_path($fn, $n, $locale) {
+    if (strpos($locale, "\0") !== false) { throw new ValueError("$fn(): Argument #$n (\$locale) must not contain any null bytes"); }
+}
+// grapheme_strpos_utf16: the grapheme position (or [pos, uchar pos]), false
+// when not found or on error.
+function __gr_pos($fn, $h, $n, $offset, $ci, $last, $locale, $pair = false) {
+    $r = __gr_search($h, $n, $offset, $ci, $last, $locale);
+    if ($r === -3 || is_string($r[1])) {
+        __gr_fail($fn, $r);
+        return $pair ? [-1, -1] : false;
+    }
+    if ($pair) { return $r; }
+    return $r[0] >= 0 ? $r[0] : false;
+}
+function grapheme_strlen(string $string): int|false|null {
+    if (__gr_ascii($string)) { return strlen($string); }
+    $r = __gr_count($string);
+    if (is_array($r)) { __gr_fail('grapheme_strlen', $r); return null; }
+    return $r;
+}
+function grapheme_strpos(string $haystack, string $needle, int $offset = 0, string $locale = ""): int|false {
+    __gr_path('grapheme_strpos', 4, $locale);
+    __gr_outside('grapheme_strpos', $offset, strlen($haystack));
+    if ($offset >= 0 && __gr_ascii($haystack)) { return strpos($haystack, $needle, $offset); }
+    return __gr_pos('grapheme_strpos', $haystack, $needle, $offset, false, false, $locale);
+}
+function grapheme_stripos(string $haystack, string $needle, int $offset = 0, string $locale = ""): int|false {
+    __gr_path('grapheme_stripos', 4, $locale);
+    __gr_outside('grapheme_stripos', $offset, strlen($haystack));
+    if (__gr_ascii($haystack)) {
+        $p = strpos(strtolower($haystack), strtolower($needle), $offset >= 0 ? $offset : strlen($haystack) + $offset);
+        if ($p !== false) { return $p; }
+        if (__gr_ascii($needle)) { return false; }
+    }
+    return __gr_pos('grapheme_stripos', $haystack, $needle, $offset, true, false, $locale);
+}
+// grapheme_strrpos_ascii
+function __gr_rpos_ascii($h, $n, $offset) {
+    $hl = strlen($h);
+    $nl = strlen($n);
+    if ($offset >= 0) { $p = $offset; $e = $hl - $nl; }
+    else { $p = 0; $e = $nl > -$offset ? $hl - $nl : $hl + $offset; }
+    for (; $e >= $p; $e--) {
+        if (substr($h, $e, $nl) === $n) { return $e - $p + ($offset > 0 ? $offset : 0); }
+    }
+    return -1;
+}
+function grapheme_strrpos(string $haystack, string $needle, int $offset = 0, string $locale = ""): int|false {
+    __gr_path('grapheme_strrpos', 4, $locale);
+    __gr_outside('grapheme_strrpos', $offset, strlen($haystack));
+    if (__gr_ascii($haystack)) {
+        $p = __gr_rpos_ascii($haystack, $needle, $offset);
+        if ($p >= 0) { return $p; }
+        if (__gr_ascii($needle)) { return false; }
+    }
+    return __gr_pos('grapheme_strrpos', $haystack, $needle, $offset, false, true, $locale);
+}
+function grapheme_strripos(string $haystack, string $needle, int $offset = 0, string $locale = ""): int|false {
+    __gr_path('grapheme_strripos', 4, $locale);
+    __gr_outside('grapheme_strripos', $offset, strlen($haystack));
+    if (__gr_ascii($haystack)) {
+        $p = __gr_rpos_ascii(strtolower($haystack), strtolower($needle), $offset);
+        if ($p >= 0) { return $p; }
+        if (__gr_ascii($needle)) { return false; }
+    }
+    return __gr_pos('grapheme_strripos', $haystack, $needle, $offset, true, true, $locale);
+}
+function grapheme_substr(string $string, int $offset, ?int $length = null, string $locale = ""): string|false {
+    __gr_path('grapheme_substr', 4, $locale);
+    if ($offset < -2147483648 || $offset > 2147483647) { throw new ValueError('grapheme_substr(): Argument #2 ($offset) is too large'); }
+    if ($length === null) { $length = strlen($string); }
+    if ($length < -2147483648 || $length > 2147483647) { throw new ValueError('grapheme_substr(): Argument #3 ($length) is too large'); }
+    if (__gr_ascii($string)) {
+        // grapheme_substr_ascii
+        $len = strlen($string);
+        $f = $offset;
+        if ($f < 0) { $f = max(0, $len + $f); } elseif ($f > $len) { $f = $len; }
+        if ($length < 0) { $length = max(0, ($len - $f) + $length); } elseif ($length > $len - $f) { $length = $len - $f; }
+        return substr($string, $f, $length);
+    }
+    $r = __gr_substr($string, $offset, $length);
+    if (is_array($r)) { __gr_fail('grapheme_substr', $r); return false; }
+    return $r;
+}
+// U8_FWD_N: the byte offset $n code points in (php applies it to a UTF-16
+// offset: the supplementary-plane quirk is php's).
+function __gr_fwd($s, $n) {
+    $i = 0;
+    $len = strlen($s);
+    while ($n-- > 0 && $i < $len) {
+        $c = ord($s[$i]);
+        $i += $c < 0xC0 ? 1 : ($c < 0xE0 ? 2 : ($c < 0xF0 ? 3 : 4));
+    }
+    return min($i, $len);
+}
+function __gr_strstr($fn, $haystack, $needle, $beforeNeedle, $locale, $ci) {
+    __gr_path($fn, 4, $locale);
+    if (!$ci) {
+        $p = strpos($haystack, $needle);
+        if ($p === false) { return false; }
+        if (__gr_ascii($haystack)) { return $beforeNeedle ? substr($haystack, 0, $p) : substr($haystack, $p); }
+    }
+    $r = __gr_pos($fn, $haystack, $needle, 0, $ci, false, $locale, true);
+    if ($r[0] < 0) { return false; }
+    $b = __gr_fwd($haystack, $r[1]);
+    return $beforeNeedle ? substr($haystack, 0, $b) : substr($haystack, $b);
+}
+function grapheme_strstr(string $haystack, string $needle, bool $beforeNeedle = false, string $locale = ""): string|false {
+    return __gr_strstr('grapheme_strstr', $haystack, $needle, $beforeNeedle, $locale, false);
+}
+function grapheme_stristr(string $haystack, string $needle, bool $beforeNeedle = false, string $locale = ""): string|false {
+    return __gr_strstr('grapheme_stristr', $haystack, $needle, $beforeNeedle, $locale, true);
+}
+function grapheme_levenshtein(string $string1, string $string2, int $insertion_cost = 1, int $replacement_cost = 1, int $deletion_cost = 1, string $locale = ""): int|false {
+    __gr_path('grapheme_levenshtein', 6, $locale);
+    foreach ([3 => ['insertion_cost', $insertion_cost], 4 => ['replacement_cost', $replacement_cost], 5 => ['deletion_cost', $deletion_cost]] as $n => [$name, $v]) {
+        if ($v <= 0 || $v > 1073741823) {
+            throw new ValueError("grapheme_levenshtein(): Argument #$n (\$$name) must be greater than 0 and less than or equal to 1073741823");
+        }
+    }
+    $r = __gr_lev($string1, $string2, $insertion_cost, $replacement_cost, $deletion_cost, $locale);
+    if (is_array($r)) { __gr_fail('grapheme_levenshtein', $r); return false; }
+    return $r;
+}
+
 function grapheme_extract(string $haystack, int $size, int $type = GRAPHEME_EXTR_COUNT, int $offset = 0, &$next = null): string|false {
-    if ($size < 0) { throw new ValueError('grapheme_extract(): Argument #2 ($size) must be greater than or equal to 0'); }
+    // grapheme_string.c order: start normalised and stored in $next, then
+    // the type, the start range and the size checks.
+    if ($offset < 0) { $offset += strlen($haystack); }
+    if (func_num_args() > 4) { $next = $offset; }
     if ($type < 0 || $type > 2) {
         throw new ValueError('grapheme_extract(): Argument #3 ($type) must be one of GRAPHEME_EXTR_COUNT, GRAPHEME_EXTR_MAXBYTES, or GRAPHEME_EXTR_MAXCHARS');
     }
-    __intl_err(0, '');
+    if ($offset > 2147483647 || $offset < 0 || $offset >= strlen($haystack)) {
+        __intl_err(U_ILLEGAL_ARGUMENT_ERROR, 'grapheme_extract(): start not contained in string');
+        return false;
+    }
+    if ($size < 0) { throw new ValueError('grapheme_extract(): Argument #2 ($size) must be greater than or equal to 0'); }
+    if ($size > 2147483647) { throw new ValueError('grapheme_extract(): Argument #2 ($size) is too large'); }
+    if ($size == 0) { return ''; }
     $r = __grapheme_extract($haystack, $size, $type, $offset);
     if (is_int($r)) {
         __intl_err(U_ILLEGAL_ARGUMENT_ERROR, 'grapheme_extract(): ' . ($r === 1 ? 'start not contained in string' : 'grapheme_extract: invalid input string'));
