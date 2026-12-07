@@ -11,7 +11,7 @@
 
 use regex::RegexBuilder;
 mod clamp;
-mod offset; mod no_capture;
+mod offset; mod no_capture; mod quant_assert;
 mod syntax;
 pub use offset::{latin1_view_offset, start_offset};
 use syntax::{opens_capture, parse_call, x_class_literals};
@@ -912,6 +912,12 @@ pub fn compile(pattern: &[u8]) -> Option<Engine> {
         None => body,
     };
     // PCRE2 no-auto-capture (`/n`, `(?n)`): plain groups stop capturing.
+    // Quantified lookarounds (`(?!)++`) are PCRE-only: see preg/quant_assert.rs.
+    let body: std::borrow::Cow<str> = if body.contains("(?=") || body.contains("(?!") || body.contains("(?<") {
+        quant_assert::rewrite(&body).map_or(body, std::borrow::Cow::Owned)
+    } else {
+        body
+    };
     let body: std::borrow::Cow<str> = no_capture::rewrite(&body, flags.contains(&b'n'), flags.contains(&b'x')).map_or(body, std::borrow::Cow::Owned);
     let anchored = flags.contains(&b'A');
     let wrap = |e: Engine| {

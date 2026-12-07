@@ -152,6 +152,8 @@ $o = new stdClass; $w = WeakReference::create($o); var_dump($w->get() === $o); u
 foreach (['NoSuch\X', 'I', 'T', 'E', 'C'] as $c) { try { new ReflectionMethod($c, 'm'); } catch (Exception $e) { echo $e->getMessage(), "\n"; } }
 try { new ReflectionMethod('Zz::m'); } catch (Exception $e) { echo $e->getMessage(), "\n"; }
 try { new ReflectionMethod('Zz'); } catch (Exception $e) { echo $e->getMessage(), "\n"; } echo (new ReflectionMethod('ArrayObject::count'))->class, "\n";"#,
+    // quantified lookarounds (and groups of only lookarounds) compile like PCRE2
+    r#"foreach (['/(?!)++|a/', '/(?!b)*a/', '/(?=a)++a/', '/(?:(?!))?a/', '/(?:(?=a)(?!b))+a/', '/x(?<=x){2}a/', '/(?:x(?!))?a/'] as $rx) { var_dump(preg_match_all($rx, "aaxa", $m), $m[0]); }"#,
 ];
 
 fn oracle_path() -> Option<String> {
