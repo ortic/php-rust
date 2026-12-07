@@ -543,7 +543,10 @@ pub fn is_opaque_handle_class(name: &[u8]) -> bool {
 pub fn hidden_prop_owner(key: &[u8]) -> Option<&[u8]> {
     let rest = key.strip_prefix(b"\0")?;
     let cls = &rest[..rest.iter().position(|&b| b == 0)?];
-    is_opaque_handle_class(cls).then_some(cls)
+    // Transliterator shows only its public `id`: the prelude's private `__`
+    // slots (native-handle bookkeeping) are hidden like an opaque class's.
+    let tr = cls == b"Transliterator" && rest[cls.len() + 1..].starts_with(b"__");
+    (tr || is_opaque_handle_class(cls)).then_some(cls)
 }
 
 pub fn is_unserializable_handle_class(name: &[u8]) -> bool {

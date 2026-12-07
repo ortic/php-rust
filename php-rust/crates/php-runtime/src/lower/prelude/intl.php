@@ -635,13 +635,15 @@ function locale_filter_matches(string $languageTag, string $locale, bool $canoni
 // Transliterator: public readonly $id like ext/intl, so the native handle and
 // error pair cannot be props (they would show in var_dump/print_r/casts):
 // they live in a private static map keyed by spl_object_id, dropped by
-// __destruct before the id can be reused. Known gap: a clone re-opens by ID,
-// which fails for createFromRules() transliterators ("RulesTransPHP").
+// __destruct before the id can be reused. `__o` (hidden like an opaque
+// class's slots, php_types::hidden_prop_owner) names the map entry, so a
+// clone duplicates its source's native object (createFromRules() ones too).
 class Transliterator {
     const FORWARD = 0;
     const REVERSE = 1;
     public readonly string $id;
     private static $__n = [];
+    private $__o = 0;
 
     private function __construct() {}
     public function __destruct() {
@@ -649,12 +651,15 @@ class Transliterator {
         if (isset(self::$__n[$k])) { __intl_free(self::$__n[$k][0]); unset(self::$__n[$k]); }
     }
     public function __clone() {
-        self::$__n[spl_object_id($this)] = [__trans_open($this->id, 0), 0, ''];
+        $src = self::$__n[$this->__o][0] ?? 0;
+        $this->__o = spl_object_id($this);
+        self::$__n[$this->__o] = [$src ? __intl_clone($src) : 0, 0, ''];
     }
     public static function __wrap($h) {
         $t = new Transliterator();
         $t->id = __trans_id($h);
-        self::$__n[spl_object_id($t)] = [$h, 0, ''];
+        $t->__o = spl_object_id($t);
+        self::$__n[$t->__o] = [$h, 0, ''];
         return $t;
     }
     public function __h() { return self::$__n[spl_object_id($this)][0] ?? 0; }

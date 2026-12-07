@@ -699,7 +699,7 @@ impl<'m> super::Vm<'m> {
                 return Ok(Zval::Array(std::rc::Rc::new(a)));
             }
             if let Some(&cid) = self.class_index.get(&key) {
-                for (n, _) in &self.classes[cid].prop_defaults {
+                for (n, _) in self.classes[cid].prop_defaults.iter().filter(|(n, _)| php_types::hidden_prop_owner(n).is_none()) {
                     // Slots are storage-keyed (mangled for privates); reflection
                     // speaks source-level names.
                     let _ = a.append(Zval::Str(PhpStr::new(php_types::prop_display_name(n).to_vec())));

@@ -1443,6 +1443,11 @@ mod tests {
 /// (the prelude keeps only its ID).
 fn opaque_eq(l: &crate::Object, r: &crate::Object) -> Option<bool> {
     let name = l.class_name.as_bytes();
+    if name.eq_ignore_ascii_case(b"transliterator") {
+        // Only `id` is a PHP-visible prop; the hidden `__o` slot differs.
+        let id = |o: &crate::Object| o.props.get(&b"id"[..]).map(|v| v.deref_clone());
+        return Some(matches!((id(l), id(r)), (Some(crate::Zval::Str(a)), Some(crate::Zval::Str(b))) if a.as_bytes() == b.as_bytes()));
+    }
     if !crate::is_opaque_handle_class(name) {
         return None;
     }

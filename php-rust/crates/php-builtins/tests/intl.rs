@@ -1337,3 +1337,50 @@ string(10) "bücher.de"
 NumberFormatter::parse(): Number parsing failed @25
 "#);
 }
+
+#[test]
+fn transliterator_clone_rules_based() {
+    let out = run(r#"
+$t = Transliterator::createFromRules('a > b; c > d;');
+$c = clone $t;
+unset($t);
+var_dump($c, $c->transliterate('abcabc'), $c->id);
+print_r($c); echo "\n"; var_export($c); echo "\n"; var_dump((array)$c, get_object_vars($c), json_encode($c));
+$u = Transliterator::create('Latin-ASCII'); $v = clone $u; var_dump($v->transliterate('Ærøskøbing'), $u == $v);
+var_dump(count((new ReflectionClass('Transliterator'))->getProperties()), array_map(fn($p) => $p->name, (new ReflectionObject($v))->getProperties()), $u == Transliterator::create("Any-Latin"), $u < $v, $u <=> $v);
+"#);
+    assert_eq!(out, r#"object(Transliterator)#2 (1) {
+  ["id"]=>
+  string(13) "RulesTransPHP"
+}
+string(6) "bbdbbd"
+string(13) "RulesTransPHP"
+Transliterator Object
+(
+    [id] => RulesTransPHP
+)
+
+\Transliterator::__set_state(array(
+   'id' => 'RulesTransPHP',
+))
+array(1) {
+  ["id"]=>
+  string(13) "RulesTransPHP"
+}
+array(1) {
+  ["id"]=>
+  string(13) "RulesTransPHP"
+}
+string(22) "{"id":"RulesTransPHP"}"
+string(11) "AEroskobing"
+bool(true)
+int(1)
+array(1) {
+  [0]=>
+  string(2) "id"
+}
+bool(false)
+bool(false)
+int(0)
+"#);
+}
