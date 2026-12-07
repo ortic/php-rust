@@ -975,19 +975,24 @@ class IntlDateFormatter {
             if (!$quiet) { throw new IntlException($fn . '(): cannot call constructor twice'); }
             return;
         }
-        $locale = ($locale === null || $locale === '') ? Locale::__default() : $locale;
-        $canon = Locale::__canon($locale);
-        if (strlen($locale) > INTL_MAX_LOCALE_LEN || __intl_loc_iso3($canon) === '') {
-            throw new ValueError($fn . '(): Argument #1 ($locale) "' . $locale . '" is invalid');
-        }
-        $locale = $canon;
         $dateType ??= self::FULL;
         $timeType ??= self::FULL;
         $msg = null;
         if (!self::__styleOk($dateType)) { $msg = 'invalid date format style'; }
         elseif (!self::__styleOk($timeType)) { $msg = 'invalid time format style'; }
-        elseif ($calendar !== null && $calendar !== self::GREGORIAN && $calendar !== self::TRADITIONAL
+        elseif ($dateType === self::PATTERN && $timeType !== self::PATTERN) {
+            $msg = 'datefmt_create: time format must be IntlDateFormatter::PATTERN if date format is IntlDateFormatter::PATTERN';
+        }
+        if ($msg === null) {
+            $locale = ($locale === null || $locale === '') ? Locale::__default() : $locale;
+            $canon = Locale::__canon($locale);
+            if (strlen($locale) > INTL_MAX_LOCALE_LEN || __intl_loc_iso3($canon) === '') {
+                throw new ValueError($fn . '(): Argument #1 ($locale) "' . $locale . '" is invalid');
+            }
+            $locale = $canon;
+            if ($calendar !== null && $calendar !== self::GREGORIAN && $calendar !== self::TRADITIONAL
                 && !($calendar instanceof IntlCalendar)) { $msg = self::__calMsg(); }
+        }
         if ($msg !== null) {
             __intl_err(U_ILLEGAL_ARGUMENT_ERROR, $fn . '(): ' . $msg);
             if (!$quiet) { throw new IntlException($fn . '(): ' . $msg); }
@@ -996,6 +1001,11 @@ class IntlDateFormatter {
         // An IntlCalendar brings its own zone unless one is given.
         $calObj = $calendar instanceof IntlCalendar ? $calendar : null;
         $tz = ($timezone === null && $calObj !== null) ? __cal(10, $calObj->__hid()) : self::__tz($fn, $timezone);
+        if ($tz === false) {
+            __intl_err(U_ILLEGAL_ARGUMENT_ERROR, __intl_err_get()[1]);
+            if (!$quiet) { throw new IntlException(__intl_err_get()[1]); }
+            return;
+        }
         $this->__cal = $calObj !== null ? false : ($calendar ?? self::GREGORIAN);
         $this->__h = __datefmt_open($locale, $dateType, $timeType, $tz, $pattern, $this->__cal === self::GREGORIAN);
         if ($this->__h !== 0 && $calObj !== null) {
@@ -1061,8 +1071,10 @@ class IntlDateFormatter {
             return $tz->getID();
         }
         elseif ($tz instanceof DateTimeZone) {
-            $id = $tz->getName();
-            if ($id !== '' && ($id[0] === '+' || $id[0] === '-')) { $id = 'GMT' . $id; }
+            // Not an exception: callers report it their way (__tzErr).
+            [$id, $m] = IntlTimeZone::__dtzId($tz);
+            if ($m !== null) { __intl_err_raw(U_ILLEGAL_ARGUMENT_ERROR, $fn . '(): ' . $m); return false; }
+            return $id;
         } else {
             $id = (string)$tz;
             if (!mb_check_encoding($id, 'UTF-8')) {
@@ -1239,6 +1251,7 @@ class IntlDateFormatter {
         self::__zppTz($fn, $timezone, strpos($fn, '::') === false ? 2 : 1, 'timezone');
         $this->__reset();
         $id = self::__tz($fn, $timezone);
+        if ($id === false) { return $this->__fail($fn, substr(__intl_err_get()[1], strlen($fn) + 4), U_ILLEGAL_ARGUMENT_ERROR); }
         return __datefmt_set($this->__h, 2, $id) === false ? $this->__fail($fn, 'Error setting time zone') : true;
     }
     public function getPattern(): string|false { if ($this->__h === 0) { throw new Error('Found unconstructed IntlDateFormatter'); }
@@ -2259,13 +2272,21 @@ class IntlTimeZone {
     public static function fromDateTimeZone(DateTimeZone $timezone): ?IntlTimeZone { return self::__fromDTZ('IntlTimeZone::fromDateTimeZone', $timezone); }
     public static function __fromDTZ($fn, $dtz) {
         __intl_err(0, '');
-        $id = $dtz->getName();
-        if ($id !== '' && ($id[0] === '+' || $id[0] === '-')) { $id = 'GMT' . $id; }
-        elseif (!__datefmt_tz_ok($id)) {
-            self::__err($fn, "time zone id '" . $id . "' extracted from ext/date DateTimeZone not recognized");
-            return null;
-        }
+        [$id, $m] = self::__dtzId($dtz);
+        if ($m !== null) { self::__err($fn, $m); return null; }
         return self::__wrap($id);
+    }
+    // timezone_convert_datetimezone: [ICU id, null] or [null, error message].
+    public static function __dtzId($dtz) {
+        $n = $dtz->getName();
+        if ($n !== '' && ($n[0] === '+' || $n[0] === '-')) {
+            $mins = ((int)substr($n, 1, 2) * 60 + (int)substr($n, 4, 2)) * ($n[0] === '-' ? -1 : 1);
+            if ($mins <= -1440 || $mins >= 1440) { return [null, "object has an time zone offset that's too large"]; }
+            $h = intdiv($mins, 60);
+            return [sprintf('GMT%+03d:%02d', $h, abs($mins - $h * 60)), null];
+        }
+        if (!__datefmt_tz_ok($n)) { return [null, "time zone id '" . $n . "' extracted from ext/date DateTimeZone not recognized"]; }
+        return [$n, null];
     }
     public static function createEnumeration($countryOrRawOffset = null): IntlIterator|false {
         __intl_err(0, '');
@@ -2508,6 +2529,7 @@ class IntlCalendar {
         __intl_err(0, '');
         IntlDateFormatter::__zppTz($fn, $timezone, 1, 'timezone');
         $tz = IntlDateFormatter::__tz($fn, $timezone);
+        if ($tz === false) { __intl_err(U_ILLEGAL_ARGUMENT_ERROR, __intl_err_get()[1]); return null; }
         $h = self::__open($fn, $tz, $locale ?? Locale::__default());
         return $h === null ? null : self::__wrap($h);
     }
@@ -2651,6 +2673,7 @@ class IntlCalendar {
         $this->__reset();
         if ($timezone === null) { return true; }
         $id = IntlDateFormatter::__tz($fn, $timezone);
+        if ($id === false) { return $this->__fail($fn, substr(__intl_err_get()[1], strlen($fn) + 4), U_ILLEGAL_ARGUMENT_ERROR); }
         return __cal(11, $this->__h, $id) === false ? $this->__fail($fn, 'Call to ICU method has failed') : true;
     }
     public function getType(): string { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } $this->__reset(); return __cal(8, $this->__h); }
@@ -2782,6 +2805,7 @@ class IntlGregorianCalendar extends IntlCalendar {
         __intl_err(0, '');
         if ($n <= 2) {
             $tz = IntlDateFormatter::__tz($fn, $a[0] ?? null);
+            if ($tz === false) { throw new IntlException(__intl_err_get()[1]); }
             $h = IntlCalendar::__open($fn, $tz, isset($a[1]) ? (string)$a[1] : Locale::__default());
         } else {
             foreach ($a as $i => $v) { IntlCalendar::__int32($fn, $v, $i + 1, $names[$i]); }

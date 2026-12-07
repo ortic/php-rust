@@ -1860,3 +1860,41 @@ echo mb_convert_case("ǆungla ǉa ﬁsh ßa ŉx", MB_CASE_TITLE), '|', mb_conver
 "#);
     assert_eq!(out, "ǅungla ǈa Fish Ssa ʼNx|ǅa ﬁ ß|ǅaFia\n");
 }
+
+#[test]
+fn date_time_zone_conversion_errors() {
+    // timezone_convert_datetimezone: unknown abbreviation / offset >= 24h set
+    // the error (constructors throw it); abbreviations and offsets convert.
+    let out = run(r#"
+$w = (new DateTime('2012-01-01 00:00:00 WEST'))->getTimezone();
+$big = (new DateTime('2012-01-01 00:00:00 +24:00'))->getTimezone();
+foreach ([$w, $big, new DateTimeZone('CET'), new DateTimeZone('-05:30')] as $z) {
+  $f = datefmt_create('en', 0, 0, $z); echo $f === null ? intl_get_error_message() : $f->getTimeZoneId(), "\n";
+  $c = new IntlGregorianCalendar(); var_dump($c->setTimeZone($z)); echo $c->getErrorMessage(), ' ', $c->getTimeZone()->getID(), "\n";
+  try { new IntlGregorianCalendar($z); } catch (IntlException $e) { echo $e->getMessage(), "\n"; }
+}
+"#);
+    assert_eq!(out, r#"datefmt_create(): time zone id 'WEST' extracted from ext/date DateTimeZone not recognized: U_ILLEGAL_ARGUMENT_ERROR
+bool(false)
+IntlCalendar::setTimeZone(): time zone id 'WEST' extracted from ext/date DateTimeZone not recognized: U_ILLEGAL_ARGUMENT_ERROR UTC
+IntlGregorianCalendar::__construct(): time zone id 'WEST' extracted from ext/date DateTimeZone not recognized
+datefmt_create(): object has an time zone offset that's too large: U_ILLEGAL_ARGUMENT_ERROR
+bool(false)
+IntlCalendar::setTimeZone(): object has an time zone offset that's too large: U_ILLEGAL_ARGUMENT_ERROR UTC
+IntlGregorianCalendar::__construct(): object has an time zone offset that's too large
+CET
+bool(true)
+U_ZERO_ERROR CET
+GMT-05:30
+bool(true)
+U_ZERO_ERROR GMT-05:30
+"#);
+}
+
+#[test]
+fn date_formatter_pattern_needs_pattern_time_type() {
+    let out = run(r#"
+try { new IntlDateFormatter('en', IntlDateFormatter::PATTERN, 0, 'UTC'); } catch (IntlException $e) { echo $e->getMessage(), "\n"; }
+"#);
+    assert_eq!(out, "IntlDateFormatter::__construct(): datefmt_create: time format must be IntlDateFormatter::PATTERN if date format is IntlDateFormatter::PATTERN\n");
+}
