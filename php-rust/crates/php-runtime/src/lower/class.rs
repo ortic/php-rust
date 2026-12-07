@@ -1050,14 +1050,14 @@ impl<'f> Lowerer<'f> {
     ) -> Result<ExprKind, LowerError> {
         let n = self.anon_count;
         self.anon_count += 1;
-        // Mirror PHP's mangled anonymous-class name `class@anonymous\0…`: the part
-        // before the NUL is what `var_dump`/`print_r` show (`class@anonymous`),
-        // while `get_class()`/`::class` return the whole string (EXPECTF `%s`
-        // matches the `\0…` tail). `@`/NUL keep it unreachable from user names.
-        // The tail embeds the *unit* (like PHP's `file:line$handle`): a bare
-        // per-unit counter collides across `include`d units in the link table
-        // (two units' `class@anonymous\x00` resolved to whichever linked first).
-        let mut nm = b"class@anonymous\0".to_vec();
+        // PHP's `<parent|first interface|class>@anonymous\0…` (displays stop at the NUL);
+        // the tail embeds the unit (`file:line$n`) so included units never collide.
+        let ext = anon.extends.as_ref().and_then(|e| e.types.iter().next());
+        let mut nm = match ext.or_else(|| anon.implements.as_ref().and_then(|i| i.types.iter().next())) {
+            Some(id) => self.resolve_class(id).to_vec(),
+            None => b"class".to_vec(),
+        };
+        nm.extend_from_slice(b"@anonymous\0");
         nm.extend_from_slice(&self.prog_name);
         nm.extend_from_slice(format!(":{line}${n}").as_bytes());
         let name: Box<[u8]> = nm.into();

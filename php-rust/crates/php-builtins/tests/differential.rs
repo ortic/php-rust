@@ -12,6 +12,8 @@ use php_builtins::registry;
 use php_runtime::run_source_with;
 
 const CORPUS: &[&str] = &[
+    // anonymous class names: parent, else first interface, else `class` (zend_generate_anon_class_name)
+    "namespace N; interface I {} foreach ([new class extends \\ArrayObject {}, new class implements \\Countable, I { function count(): int { return 0; } }, new class implements I {}, new class {}] as $o) { echo strtok(get_class($o), \"\\0\"), (new \\ReflectionClass($o))->isAnonymous() ? '+' : '-', ' '; }",
     // var_dump scalars + int/float result types
     "var_dump(42);",
     "var_dump(-7);",
