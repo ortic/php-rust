@@ -428,6 +428,17 @@ function collator_get_locale(Collator $object, int $type): string|false { return
 function collator_get_error_code(Collator $object): int|false { return $object->getErrorCode(); }
 function collator_get_error_message(Collator $object): string|false { return $object->getErrorMessage(); }
 
+// intl_parse_error_to_string over the last ICU parse error (__intl_pe).
+function __intl_pe_str() {
+    [$line, $off, $pre, $post] = __intl_pe();
+    $parts = [];
+    if ($line > 0) { $parts[] = 'on line ' . $line; }
+    if ($off >= 0) { $parts[] = ($parts === [] ? 'at ' : '') . 'offset ' . $off; }
+    if ($pre !== '') { $parts[] = 'after "' . $pre . '"'; }
+    if ($post !== '') { $parts[] = 'before or at "' . $post . '"'; }
+    return $parts === [] ? 'no parse error' : 'parse error ' . implode(', ', $parts);
+}
+
 class Locale {
     const ACTUAL_LOCALE = 0; const VALID_LOCALE = 1; const DEFAULT_LOCALE = null;
     const LANG_TAG = 'language'; const EXTLANG_TAG = 'extlang'; const SCRIPT_TAG = 'script';
@@ -836,12 +847,8 @@ class Transliterator {
             $st = __intl_status();
             if ($st === U_INVALID_CHAR_FOUND) {
                 $msg = 'String conversion of rules to UTF-16 failed';
-            } elseif (__intl_pos() >= 0) {
-                [$pre, $post] = explode("\0", __intl_str(), 2);
-                $msg = 'unable to create ICU transliterator from rules (parse error at offset ' . __intl_pos()
-                    . ', after "' . $pre . '", before or at "' . $post . '")';
             } else {
-                $msg = 'unable to create ICU transliterator from rules';
+                $msg = 'unable to create ICU transliterator from rules (' . __intl_pe_str() . ')';
             }
             __intl_err($st, $fn . '(): ' . $msg);
             return null;
@@ -1676,7 +1683,8 @@ class MessageFormatter {
         $h = $pattern === '' ? 0 : __msgfmt(0, 0, $pattern, $locale === '' ? Locale::__default() : $locale);
         $st = $pattern === '' ? U_ILLEGAL_ARGUMENT_ERROR : __intl_status();
         if ($h === 0) {
-            $msg = $st === U_INVALID_CHAR_FOUND ? 'error converting pattern to UTF-16' : 'message formatter creation failed';
+            $msg = $st === U_INVALID_CHAR_FOUND ? 'error converting pattern to UTF-16'
+                : ($st === U_PATTERN_SYNTAX_ERROR ? 'pattern syntax error (' . __intl_pe_str() . ')' : 'message formatter creation failed');
             __intl_err($st, $fn . '(): ' . $msg);
             if (!$quiet) { throw new IntlException($fn . '(): ' . $msg); }
             return;
@@ -1757,7 +1765,13 @@ class MessageFormatter {
     public static function __formatMessage($fn, $locale, $pattern, $values) {
         [$code, $msg] = __intl_err_get();
         $m = self::__create($fn, $locale, $pattern);
-        if ($m === null) { __intl_err($code, $fn . '(): Creating message formatter failed'); return false; }
+        if ($m === null) {
+            // msgformat_format.cpp: a syntax error keeps its detailed message
+            // and code; other failures only replace the message.
+            if (__intl_err_get()[0] === U_PATTERN_SYNTAX_ERROR) { return false; }
+            __intl_err($code, $fn . '(): Creating message formatter failed');
+            return false;
+        }
         __intl_err_raw($code, $msg);
         $r = $m->__doFormat($fn, $values);
         if ($r !== false) { __intl_err(0, null); }
@@ -1775,7 +1789,8 @@ class MessageFormatter {
     public static function __parseMessage($fn, $locale, $pattern, $message) {
         [$code, $msg] = __intl_err_get();
         $m = self::__create($fn, $locale, $pattern);
-        if ($m === null) { __intl_err($code, $fn . '(): Creating message formatter failed'); return false; }
+        // INTL_METHOD_CHECK_STATUS: the creation status with a fixed message.
+        if ($m === null) { __intl_err(__intl_err_get()[0], $fn . '(): Creating message formatter failed'); return false; }
         __intl_err_raw($code, $msg);
         $r = __msgfmt(3, $m->__h, $message);
         if ($r === false) { return $m->__fail($fn, 'Parsing failed'); }

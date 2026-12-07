@@ -400,7 +400,8 @@ impl<'m> Vm<'m> {
         let (file, line) = match loc {
             Some((f, l)) => (f, l),
             None => {
-                let top = self.frames.len() - 1;
+                // Raised inside a prelude (internal) function: the nearest user frame, as in C.
+                let top = (0..self.frames.len()).rev().find(|&i| self.frames[i].func.file.as_ref() != b"prelude").unwrap_or(self.frames.len() - 1);
                 (self.frame_file(top).to_vec(), self.cur_line(top))
             }
         };

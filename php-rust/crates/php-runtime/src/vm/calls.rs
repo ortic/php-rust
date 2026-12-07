@@ -1457,6 +1457,7 @@ impl<'m> Vm<'m> {
                     (_, true) => continue,
                     (v, false) => v.clone(),
                 };
+                let val = if matches!(val, Zval::Null) && !strict && func.file.as_ref() == b"prelude" { self.internal_null_arg(func, i, &hint).unwrap_or(val) } else { val };
                 match self.coerce_or_check_hint(val, &hint, strict) {
                     // The frame stays pushed on the error path so the unwind's trace
                     // capture includes this call; unwind then pops it.
@@ -1646,7 +1647,7 @@ impl<'m> Vm<'m> {
     /// The callee's name as PHP renders it in a type error: `Class::method` for a
     /// method (the running callee frame's class), or the bare function name
     /// otherwise. The callee frame is the current top frame at both error sites.
-    fn qualified_callee_name(&self, f: &Func) -> String {
+    pub(super) fn qualified_callee_name(&self, f: &Func) -> String {
         let fname = String::from_utf8_lossy(&f.name);
         match self.frames.last().and_then(|fr| fr.class) {
             Some(cid) => format!(

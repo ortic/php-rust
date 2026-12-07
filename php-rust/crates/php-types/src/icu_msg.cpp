@@ -30,9 +30,8 @@ struct PhprMsgArg {
     int32_t slen;
 };
 
-void *phpr_msg_open(const UChar *pat, int32_t len, const char *loc, UErrorCode *st) {
-    UParseError pe;
-    MessageFormat *mf = new MessageFormat(UnicodeString(pat, len), Locale(loc), pe, *st);
+void *phpr_msg_open(const UChar *pat, int32_t len, const char *loc, UParseError *pe, UErrorCode *st) {
+    MessageFormat *mf = new MessageFormat(UnicodeString(pat, len), Locale(loc), *pe, *st);
     if (U_FAILURE(*st)) {
         delete mf;
         return nullptr;

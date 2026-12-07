@@ -38,6 +38,8 @@ thread_local! {
     static STATUS: Cell<UErrorCode> = const { Cell::new(0) };
     static POS: Cell<i64> = const { Cell::new(0) };
     static LAST_STR: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    /// The last ICU parse error (line, offset, pre, post) for `__intl_pe()`.
+    static PARSE_ERR: RefCell<icuio::ParseErr> = const { RefCell::new((0, -1, Vec::new(), Vec::new())) };
     /// The global intl error (`intl_get_error_code/message`): code + custom text.
     static ERROR: RefCell<(i64, Vec<u8>)> = const { RefCell::new((0, Vec::new())) };
 }
@@ -118,6 +120,12 @@ pub fn intl_err_get(_: &[Zval], _: &mut Ctx) -> Result<Zval, PhpError> {
 }
 pub fn intl_status(_: &[Zval], _: &mut Ctx) -> Result<Zval, PhpError> {
     Ok(Zval::Long(STATUS.with(|s| s.get()) as i64))
+}
+/// `__intl_pe()` → [line, offset, pre-context, post-context] of the last
+/// ICU parse error (intl_parse_error_to_string's input).
+pub fn intl_pe(_: &[Zval], _: &mut Ctx) -> Result<Zval, PhpError> {
+    let (l, o, pre, post) = PARSE_ERR.with(|e| e.borrow().clone());
+    Ok(list(vec![Zval::Long(l as i64), Zval::Long(o as i64), str_z(pre), str_z(post)]))
 }
 pub fn intl_pos(_: &[Zval], _: &mut Ctx) -> Result<Zval, PhpError> {
     Ok(Zval::Long(POS.with(|s| s.get())))
@@ -480,6 +488,7 @@ pub fn trans_rules(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
     Ok(match Trans::from_rules(&rules, dir) {
         Ok(t) => handle_or_zero(Ok(Native::Trans(t))),
         Err((st, off, pre, post)) => {
+            PARSE_ERR.with(|e| *e.borrow_mut() = (0, off, pre.clone(), post.clone()));
             POS.with(|p| p.set(off as i64));
             LAST_STR.with(|s| {
                 let mut b = pre;
@@ -802,13 +811,14 @@ pub fn msgfmt(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
     match op {
         0 => {
             let loc = arg_bytes(args, ctx, 3);
-            let r = u16_arg(args, ctx, 2).and_then(|p| MsgFmt::open(&p, &loc));
+            let r = u16_arg(args, ctx, 2).map_err(|st| (st, (0, -1, Vec::new(), Vec::new()))).and_then(|p| MsgFmt::open(&p, &loc));
             Ok(match r {
                 Ok((m, st)) => {
                     set_status(st);
                     Zval::Long(insert(Native::Msg(m)))
                 }
-                Err(st) => {
+                Err((st, pe)) => {
+                    PARSE_ERR.with(|e| *e.borrow_mut() = pe);
                     set_status(st);
                     Zval::Long(0)
                 }

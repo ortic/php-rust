@@ -28,7 +28,14 @@ pub struct UParseError {
     pub post_context: [u16; 16],
 }
 
+/// A `UParseError` as (line, offset, pre-context, post-context), UTF-8.
+pub type ParseErr = (i32, i32, Vec<u8>, Vec<u8>);
+
 impl UParseError {
+    fn parts(&self) -> ParseErr {
+        let ctx = |c: &[u16; 16]| from_u16(&c[..c.iter().position(|&u| u == 0).unwrap_or(16)]);
+        (self.line, self.offset, ctx(&self.pre_context), ctx(&self.post_context))
+    }
     fn new() -> Self {
         UParseError { line: 0, offset: 0, pre_context: [0; 16], post_context: [0; 16] }
     }
@@ -1213,7 +1220,7 @@ struct PhprMsgArg {
 
 // The C++ shim (src/icu_msg.cpp, built by build.rs): unversioned names.
 unsafe extern "C" {
-    fn phpr_msg_open(pat: *const u16, len: i32, loc: *const c_char, st: *mut UErrorCode) -> *mut c_void;
+    fn phpr_msg_open(pat: *const u16, len: i32, loc: *const c_char, pe: *mut UParseError, st: *mut UErrorCode) -> *mut c_void;
     fn phpr_msg_close(m: *mut c_void);
     fn phpr_msg_clone(m: *const c_void) -> *mut c_void;
     fn phpr_msg_apply(m: *mut c_void, pat: *const u16, len: i32, line: *mut i32, off: *mut i32, st: *mut UErrorCode);
@@ -1246,13 +1253,15 @@ pub enum MsgArg {
 pub struct MsgFmt(*mut c_void);
 
 impl MsgFmt {
-    pub fn open(pattern: &[u16], locale: &[u8]) -> Result<(MsgFmt, UErrorCode), UErrorCode> {
+    /// On failure: the status and ICU's parse error (line, offset, contexts).
+    pub fn open(pattern: &[u16], locale: &[u8]) -> Result<(MsgFmt, UErrorCode), (UErrorCode, ParseErr)> {
         let l = cstr(locale);
         let mut st = U_ZERO_ERROR;
+        let mut pe = UParseError::new();
         // SAFETY: slices valid for the call; the shim copies them.
-        let m = unsafe { phpr_msg_open(pattern.as_ptr(), pattern.len() as i32, l.as_ptr(), &mut st) };
+        let m = unsafe { phpr_msg_open(pattern.as_ptr(), pattern.len() as i32, l.as_ptr(), &mut pe, &mut st) };
         if st > 0 || m.is_null() {
-            return Err(st.max(U_ILLEGAL_ARGUMENT_ERROR));
+            return Err((st.max(U_ILLEGAL_ARGUMENT_ERROR), pe.parts()));
         }
         Ok((MsgFmt(m), st))
     }

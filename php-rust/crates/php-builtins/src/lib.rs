@@ -523,6 +523,7 @@ pub fn registry() -> Registry {
     add(b"intl_is_failure", intl::intl_is_failure);
     add(b"__intl_err_raw", intl::intl_err_set);
     add(b"__intl_status", intl::intl_status);
+    add(b"__intl_pe", intl::intl_pe);
     add(b"__intl_err_get", intl::intl_err_get);
     add(b"__intl_pos", intl::intl_pos);
     add(b"__intl_str", intl::intl_str);

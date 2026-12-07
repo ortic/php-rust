@@ -1497,3 +1497,29 @@ Z2 Object
 IntlException: IntlDateFormatter::__construct(): cannot call constructor twice
 "#);
 }
+
+#[test]
+fn null_args_parse_errors_internal_locations() {
+    let out = run(r#"
+set_error_handler(function ($n, $s, $f, $l) { echo "E$n: $s @$l\n"; return true; });
+var_dump(locale_get_primary_language(null), grapheme_strlen(null), (new NumberFormatter('en', NumberFormatter::DECIMAL))->format(null));
+try { new MessageFormatter(); } catch (ArgumentCountError $e) { echo $e->getMessage(), ' @', $e->getLine(), ' ', basename($e->getFile()), "\n"; }
+var_dump(MessageFormatter::formatMessage('en', 'some {wrong.format}', []), intl_get_error_message());
+var_dump(MessageFormatter::parseMessage('en', '{0,whatever}', 'x'), intl_get_error_message());
+var_dump(Transliterator::createFromRules('ffff'), intl_get_error_message());
+"#);
+    assert_eq!(out, r#"E8192: locale_get_primary_language(): Passing null to parameter #1 ($locale) of type string is deprecated @3
+E8192: grapheme_strlen(): Passing null to parameter #1 ($string) of type string is deprecated @3
+E8192: NumberFormatter::format(): Passing null to parameter #1 ($num) of type int|float is deprecated @3
+string(2) "en"
+int(0)
+string(1) "0"
+MessageFormatter::__construct() expects exactly 2 arguments, 0 given @4 nl_t.php
+bool(false)
+string(151) "MessageFormatter::formatMessage(): pattern syntax error (parse error at offset 6, after "some {", before or at "wrong.format}"): U_PATTERN_SYNTAX_ERROR"
+bool(false)
+string(93) "MessageFormatter::parseMessage(): Creating message formatter failed: U_ILLEGAL_ARGUMENT_ERROR"
+NULL
+string(148) "Transliterator::createFromRules(): unable to create ICU transliterator from rules (parse error at offset 0, before or at "ffff"): U_MISSING_OPERATOR"
+"#);
+}
