@@ -1050,6 +1050,8 @@ pub fn uchar_op(op: i64, c: i32, a: i64) -> UcharOut {
             53 => Cp(sys::u_foldCase(c, a as u32)),
             54 => Cp(sys::u_charMirror(c)),
             55 => Cp(sys::u_getBidiPairedBracket(c)),
+            // ext/intl's NULL preflight rejects a choice outside UCharNameChoice.
+            60 if !(0..4).contains(&a) => Fail,
             60 => fill_c(|out, cap, st| sys::u_charName(c, a as i32, out, cap, st)).map_or(Fail, Str),
             61 => fill_u16(|out, cap, st| sys::u_getFC_NFKC_Closure(c, out, cap, st)).map_or(Fail, |u| Str(from_u16(&u))),
             62 => Float(sys::u_getNumericValue(c)),

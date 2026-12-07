@@ -1050,7 +1050,12 @@ class IntlDateFormatter {
         elseif ($tz instanceof DateTimeZone) {
             $id = $tz->getName();
             if ($id !== '' && ($id[0] === '+' || $id[0] === '-')) { $id = 'GMT' . $id; }
-        } else { $id = (string)$tz; }
+        } else {
+            $id = (string)$tz;
+            if (!mb_check_encoding($id, 'UTF-8')) {
+                throw new IntlException($fn . '(): Time zone identifier given is not a valid UTF-8 string');
+            }
+        }
         if (!__datefmt_tz_ok($id)) {
             throw new IntlException($fn . '(): No such time zone: "' . $id . '"');
         }
@@ -1440,7 +1445,11 @@ class IntlChar {
     public static function foldCase(int|string $codepoint, int $options = IntlChar::FOLD_CASE_DEFAULT): string|int|null { return self::__op('foldCase', 53, $codepoint, $options); }
     public static function charMirror(int|string $codepoint): string|int|null { return self::__op('charMirror', 54, $codepoint, 0); }
     public static function getBidiPairedBracket(int|string $codepoint): string|int|null { return self::__op('getBidiPairedBracket', 55, $codepoint, 0); }
-    public static function charName(int|string $codepoint, int $type = IntlChar::UNICODE_CHAR_NAME): ?string { return self::__op('charName', 60, $codepoint, $type); }
+    public static function charName(int|string $codepoint, int $type = IntlChar::UNICODE_CHAR_NAME): ?string {
+        $r = self::__op('charName', 60, $codepoint, $type);
+        if ($r === false) { __intl_err(U_ILLEGAL_ARGUMENT_ERROR, 'IntlChar::charName(): Failure getting character name'); return null; }
+        return $r;
+    }
     public static function getFC_NFKC_Closure(int|string $codepoint): ?string { return self::__op('getFC_NFKC_Closure', 61, $codepoint, 0); }
     public static function getNumericValue(int|string $codepoint): ?float { return self::__op('getNumericValue', 62, $codepoint, 0); }
     public static function charAge(int|string $codepoint): ?array { return self::__op('charAge', 63, $codepoint, 0); }
@@ -2063,6 +2072,7 @@ class IntlRuleBasedBreakIterator extends IntlBreakIterator {
         if (self::$__mk) { self::$__mk = false; return; }
         __intl_err(0, '');
         $fn = 'IntlRuleBasedBreakIterator::__construct';
+        if ($this->__k !== 0) { throw new Error('IntlRuleBasedBreakIterator object is already constructed'); }
         $this->__k = $compiled ? 10 : 9;
         $this->__src = $rules;
         if (__brk(0, $this->__k, $rules) === false) {
@@ -2409,6 +2419,7 @@ class IntlCalendar {
         return $h;
     }
     public function __debugInfo() {
+        if ($this->__h === 0) { return ['valid' => false]; }
         $tz = $this->getTimeZone();
         $r = ['valid' => true, 'type' => __cal(8, $this->__h), 'timeZone' => $tz->__debugInfo(),
               'locale' => __cal(9, $this->__h, 1)];
@@ -2678,7 +2689,8 @@ class IntlCalendar {
         $a = __cal(2, $this->__h);
         $b = $a === false ? false : __cal(2, $other->__h);
         if ($b === false) { $this->__fail($fn, 'Call to ICU method has failed'); return false; }
-        if ($want === 0) { return $a == $b && __cal(7, $this->__h, $other->__h); }
+        // ICU Calendar::equals compares the instant only (not the calendar type).
+        if ($want === 0) { return $a == $b; }
         return $want < 0 ? $a < $b : $a > $b;
     }
     public function toDateTime(): DateTime|false { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } return $this->__toDateTime('IntlCalendar::toDateTime'); }

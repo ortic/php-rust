@@ -1451,6 +1451,20 @@ fn opaque_eq(l: &crate::Object, r: &crate::Object) -> Option<bool> {
     if !crate::is_opaque_handle_class(name) {
         return None;
     }
+    if name.len() >= 17 && name[name.len() - 13..].eq_ignore_ascii_case(b"breakiterator") {
+        // BreakIterator_compare_objects → ICU operator==: same kind, rules,
+        // text and current position (prelude/intl.php's protected slots).
+        let same = |k: &[u8]| {
+            let key = [&b"\0*\0"[..], k].concat();
+            let get = |o: &crate::Object| o.props.get(k).or_else(|| o.props.get(key.as_slice())).cloned();
+            match (get(l), get(r)) {
+                (Some(a), Some(b)) => crate::ops::identical(&a.deref_clone(), &b.deref_clone()),
+                (None, None) => true,
+                _ => false,
+            }
+        };
+        return Some([&b"__k"[..], b"__src", b"__text", b"__i"].iter().all(|k| same(k)));
+    }
     if name.eq_ignore_ascii_case(b"intltimezone") {
         let key = crate::mangle_prop_key(b"IntlTimeZone", b"__id");
         let id = |o: &crate::Object| o.props.get(key.as_slice()).map(|v| v.deref_clone());

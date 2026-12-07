@@ -1679,3 +1679,42 @@ Transliterator::transliterate(): Argument #3 ($end) must be greater than or equa
 NumberFormatter object is already constructed 0
 "#);
 }
+
+#[test]
+fn charname_tz_utf8_breakiter_equality_calendar_equals() {
+    let out = run(r#"
+class A extends IntlGregorianCalendar { function __construct() {} }
+print_r(new A); echo "\n";
+var_dump(IntlChar::charName('A', 12345), intl_get_error_message());
+try { datefmt_create('', 0, 0, "\xFF"); } catch (IntlException $e) { echo $e->getMessage(), "\n"; }
+$it = IntlBreakIterator::createCodePointInstance();
+$it->setText('abc');
+$c = clone $it;
+var_dump($it == $c);
+$it->setText('xyz');
+var_dump($it == $c);
+$c->setText('xyz');
+var_dump($it == $c);
+$r = new IntlRuleBasedBreakIterator('.;');
+try { $r->__construct('.;'); } catch (Error $e) { echo $e->getMessage(), "\n"; }
+$g = IntlGregorianCalendar::createFromDateTime(2012, 1, 29, 16, 59, 59);
+$j = IntlCalendar::createInstance(null, '@calendar=japanese');
+$j->setTime($g->getTime());
+var_dump($g->equals($j), intlcal_equals($j, $g));
+"#);
+    assert_eq!(out, r#"A Object
+(
+    [valid] => 
+)
+
+NULL
+string(78) "IntlChar::charName(): Failure getting character name: U_ILLEGAL_ARGUMENT_ERROR"
+datefmt_create(): Time zone identifier given is not a valid UTF-8 string
+bool(true)
+bool(false)
+bool(true)
+IntlRuleBasedBreakIterator object is already constructed
+bool(true)
+bool(true)
+"#);
+}
