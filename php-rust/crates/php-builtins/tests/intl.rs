@@ -197,6 +197,10 @@ bool(false)
 string(133) "IntlDateFormatter::format(): string 'abc' is not numeric, which would be required for it to be a valid date: U_ILLEGAL_ARGUMENT_ERROR"
 string(25) "1 มกราคม 2513"
 string(25) "1 มกราคม 1970"
+
+Deprecated: IntlDateFormatter::__construct(): Passing null to parameter #2 ($dateType) of type int is deprecated in intl.php on line 22
+
+Deprecated: IntlDateFormatter::__construct(): Passing null to parameter #3 ($timeType) of type int is deprecated in intl.php on line 22
 string(5) "today"
 int(0)
 string(72) "Thursday, January 1, 1970 at 1:00:00 AM Central European Standard Time"
@@ -1787,5 +1791,25 @@ foreach ([[5, '30', 2], ['b', 10, '9', 'a'], ['10', '9', 'x', 1.5], [true, 'abc'
 ["9",10,"a","b"] {"2":"9","1":10,"3":"a","0":"b"}
 [1.5,"9","10","x"] {"3":1.5,"1":"9","0":"10","2":"x"}
 [0,null,true,"abc"] {"2":0,"3":null,"0":true,"1":"abc"}
+"#);
+}
+
+#[test]
+fn handler_sees_every_queued_deprecation_error_level_object_sort() {
+    let out = run(r#"
+set_error_handler(function ($n, $s) { echo "Caught ($n): $s\n"; return true; });
+new IntlDateFormatter(null, null, null);
+new NumberFormatter('en', null);
+ini_set('intl.error_level', E_WARNING);
+ini_set('intl.error_level', 0);
+restore_error_handler();
+$a = [new stdClass, new stdClass];
+var_dump((new Collator('en'))->sort($a));
+"#);
+    assert_eq!(out, r#"Caught (8192): IntlDateFormatter::__construct(): Passing null to parameter #2 ($dateType) of type int is deprecated
+Caught (8192): IntlDateFormatter::__construct(): Passing null to parameter #3 ($timeType) of type int is deprecated
+Caught (8192): NumberFormatter::__construct(): Passing null to parameter #2 ($style) of type int is deprecated
+Caught (8192): ini_set(): Using a value different than 0 for intl.error_level is deprecated, as the intl.error_level INI setting is deprecated. Instead the intl.use_exceptions INI setting should be enabled to throw exceptions on errors or intl_get_error_code()/intl_get_error_message() should be used to manually deal with errors
+bool(true)
 "#);
 }

@@ -481,6 +481,10 @@ impl<'m> Vm<'m> {
         if let Some(msg) = session_state_deprecation(&name, &value) {
             self.diags.push(Diag::Deprecated(format!("ini_set(): {msg}")));
         }
+        // ext/intl OnUpdateErrorLevel (8.5): any non-zero level is deprecated.
+        if name == b"intl.error_level" && leading_long(&value) != 0 {
+            self.diags.push(Diag::Deprecated("ini_set(): Using a value different than 0 for intl.error_level is deprecated, as the intl.error_level INI setting is deprecated. Instead the intl.use_exceptions INI setting should be enabled to throw exceptions on errors or intl_get_error_code()/intl_get_error_message() should be used to manually deal with errors".into()));
+        }
         if int_typed && !quantity_is_clean(&value) {
             let s = trim_ascii(&value);
             let detail = if leading_long(s) == 0 && !s.first().is_some_and(|b| b.is_ascii_digit()) {

@@ -363,8 +363,8 @@ class Collator {
     // compare with ICU unless both are numeric; otherwise numeric strings turn
     // into numbers (collator_normalize_sort_argument) and PHP compares.
     public function __cmpRegular($a, $b) {
-        if (is_object($a)) { $a = (string)$a; }
-        if (is_object($b)) { $b = (string)$b; }
+        if (is_object($a) && method_exists($a, "__toString")) { $a = (string)$a; }
+        if (is_object($b) && method_exists($b, "__toString")) { $b = (string)$b; }
         if (is_string($a) && is_string($b)) {
             if (is_numeric($a) && is_numeric($b)) { return ($a + 0) <=> ($b + 0); }
             return (int)__coll_cmp($this->__h, $a, $b);
@@ -962,7 +962,7 @@ class IntlDateFormatter {
     private $__loc = '';
     private static $__quiet = null;
 
-    public function __construct(?string $locale, ?int $dateType = self::FULL, ?int $timeType = self::FULL,
+    public function __construct(?string $locale, int $dateType = self::FULL, int $timeType = self::FULL,
                                 $timezone = null, $calendar = null, ?string $pattern = null) {
         $fn = self::$__quiet ?? 'IntlDateFormatter::__construct';
         $quiet = self::$__quiet !== null;
@@ -1019,7 +1019,7 @@ class IntlDateFormatter {
         $this->__h = $h;
         if ($h === 0) { throw new Error('Cannot clone object of class IntlDateFormatter'); }
     }
-    public static function create(?string $locale, ?int $dateType = self::FULL, ?int $timeType = self::FULL,
+    public static function create(?string $locale, int $dateType = self::FULL, int $timeType = self::FULL,
                                   $timezone = null, $calendar = null, ?string $pattern = null): ?IntlDateFormatter {
         return self::__create('IntlDateFormatter::create', $locale, $dateType, $timeType, $timezone, $calendar, $pattern);
     }
@@ -1250,7 +1250,7 @@ class IntlDateFormatter {
     }
 }
 
-function datefmt_create(?string $locale, ?int $dateType = IntlDateFormatter::FULL, ?int $timeType = IntlDateFormatter::FULL,
+function datefmt_create(?string $locale, int $dateType = IntlDateFormatter::FULL, int $timeType = IntlDateFormatter::FULL,
                         $timezone = null, $calendar = null, ?string $pattern = null): ?IntlDateFormatter {
     return IntlDateFormatter::__create('datefmt_create', $locale, $dateType, $timeType, $timezone, $calendar, $pattern);
 }

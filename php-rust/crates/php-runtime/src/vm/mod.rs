@@ -5699,27 +5699,32 @@ impl<'m> Vm<'m> {
         // usually declines it) — only the default render is swallowed, which
         // `raise_diagnostic` gates on `suppress_depth` itself. `Op::SuppressEnd`
         // flushes any leftovers before dropping them.
+        // The whole pending batch is consumed BEFORE any dispatch: a user
+        // handler may echo (re-entering `flush_diags`), and a nested flush must
+        // only see diags the handler itself raises — not this batch's later
+        // ones, which would render by default while the handler is active
+        // (two null-arg deprecations of one call both reach the handler).
         while self.diags_rendered < self.diags.len() {
-            // Map each built-in diagnostic to its E_* number, then route through the
-            // shared chokepoint. The message is cloned and `diags_rendered` advanced
-            // *before* dispatch: a user handler may itself echo (re-entering
-            // `flush_diags`), so this diag must already be consumed.
-            let (errno, message) = match &self.diags[self.diags_rendered] {
-                Diag::Warning(m) => (2, m.clone()),     // E_WARNING
-                Diag::Notice(m) => (8, m.clone()),      // E_NOTICE
-                Diag::Deprecated(m) => (8192, m.clone()), // E_DEPRECATED
-            };
-            // §3.13 (A-ST-103-4): a diag stamped at enqueue renders with ITS
-            // line (the reading op's), not the flush point's.
-            let idx = self.diags_rendered;
-            let at = self
-                .diag_line_marks
-                .iter()
-                .find(|(i, _)| *i == idx)
-                .map(|(_, l)| *l)
-                .unwrap_or(line);
-            self.diags_rendered += 1;
-            self.raise_diagnostic(errno, &message, at)?;
+            let start = self.diags_rendered;
+            let end = self.diags.len();
+            let batch: Vec<(i64, String, Line)> = (start..end)
+                .map(|idx| {
+                    // Map each built-in diagnostic to its E_* number.
+                    let (errno, message) = match &self.diags[idx] {
+                        Diag::Warning(m) => (2, m.clone()),     // E_WARNING
+                        Diag::Notice(m) => (8, m.clone()),      // E_NOTICE
+                        Diag::Deprecated(m) => (8192, m.clone()), // E_DEPRECATED
+                    };
+                    // §3.13 (A-ST-103-4): a diag stamped at enqueue renders with
+                    // ITS line (the reading op's), not the flush point's.
+                    let at = self.diag_line_marks.iter().find(|(i, _)| *i == idx).map(|(_, l)| *l).unwrap_or(line);
+                    (errno, message, at)
+                })
+                .collect();
+            self.diags_rendered = end;
+            for (errno, message, at) in batch {
+                self.raise_diagnostic(errno, &message, at)?;
+            }
         }
         // Marks for consumed diags are dead — drop them (the vec stays tiny:
         // only line-known sites stamp, and only until the next flush).
