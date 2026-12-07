@@ -228,3 +228,14 @@ foreach ([[1],[2],[0],[-1],[9],[-9],[1]] as $a) { echo json_encode([$i->next(...
 "#);
     assert_eq!(out, "[1,1,32] [6,6,98] [6,6,98] [2,2,128077] [-1,10,-1] [-1,0,-1] [1,1,32] \n");
 }
+
+#[test]
+fn grapheme_str_split_ill_formed_utf8() {
+    // grapheme_str_split reads a UTF-8 UText: ill-formed bytes are kept and
+    // each maximal ill-formed subpart clusters like U+FFFD.
+    let out = run(r#"
+foreach (["ab\xFFcd", "a\xE4\xB8b", "\xC3\u{0301}", "\xF0\x9F\x98", "\xED\xA0\x80"] as $s) echo json_encode(array_map('bin2hex', grapheme_str_split($s))), ' ';
+echo json_encode(array_map('bin2hex', grapheme_str_split("ab\xFFcd", 2))), "\n";
+"#);
+    assert_eq!(out, r#"["61","62","ff","63","64"] ["61","e4b8","62"] ["c3cc81"] ["f09f98"] ["ed","a0","80"] ["6162","ff63","64"]"#.to_string() + "\n");
+}

@@ -2,9 +2,9 @@
 //! (UAX #29), matching ICU — the segmentation PHP uses. The `unicode-segmentation`
 //! crate provides the same cluster boundaries (`graphemes(extended = true)`).
 //!
-//! Input is interpreted as UTF-8. Invalid UTF-8 that is not pure ASCII fails the
-//! UTF-16 conversion PHP performs, so those functions return `null`/`false` there
-//! (mirroring `intl_convert_utf8_to_utf16` failure). Case-insensitive variants
+//! Input is interpreted as UTF-8. Invalid UTF-8 fails the UTF-16 conversion
+//! most functions perform (`null`/`false`, as `intl_convert_utf8_to_utf16`);
+//! str_split and extract read a UTF-8 UText, where it clusters like U+FFFD. Case-insensitive variants
 //! use Unicode default case folding (`to_lowercase`), matching ICU for the common
 //! (ASCII / Latin) cases.
 
@@ -34,15 +34,45 @@ pub fn grapheme_str_split(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError
                 .to_string(),
         ));
     }
-    let Ok(s) = std::str::from_utf8(&bytes) else {
-        return Ok(Zval::Bool(false));
-    };
-    let g: Vec<&str> = s.graphemes(true).collect();
+    // Ill-formed bytes stay in the output, clustering like U+FFFD (ICU UText).
+    let (text, orig_of) = lossy_origin(&bytes);
+    let ends: Vec<usize> = text.grapheme_indices(true).map(|(b, g)| orig_of(b + g.len())).collect();
     let mut out = PhpArray::new();
-    for chunk in g.chunks(length as usize) {
-        let _ = out.append(Zval::Str(PhpStr::new(chunk.concat().into_bytes())));
+    let mut from = 0;
+    for chunk in ends.chunks(length as usize) {
+        let to = chunk[chunk.len() - 1];
+        let _ = out.append(Zval::Str(PhpStr::new(bytes[from..to].to_vec())));
+        from = to;
     }
     Ok(Zval::Array(std::rc::Rc::new(out)))
+}
+
+/// `bytes` as ICU's UTF-8 UText reads it: each maximal ill-formed subpart is
+/// one U+FFFD. Returns the decoded text and a map from a byte offset in it
+/// (at a char boundary, or its end) back to the offset in `bytes`.
+fn lossy_origin(bytes: &[u8]) -> (String, impl Fn(usize) -> usize) {
+    let mut text = String::new();
+    let mut origin: Vec<usize> = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let (good, bad) = match std::str::from_utf8(&bytes[i..]) {
+            Ok(_) => (bytes.len() - i, 0),
+            Err(e) => (e.valid_up_to(), e.error_len().unwrap_or(bytes.len() - i - e.valid_up_to())),
+        };
+        let t = std::str::from_utf8(&bytes[i..i + good]).unwrap_or("");
+        for (k, c) in t.char_indices() {
+            origin.push(i + k);
+            text.push(c);
+        }
+        if bad > 0 {
+            origin.push(i + good);
+            text.push('\u{FFFD}');
+        }
+        i += good + bad;
+    }
+    let starts: Vec<usize> = text.char_indices().map(|(b, _)| b).collect();
+    let n = bytes.len();
+    (text, move |tb: usize| starts.binary_search(&tb).map_or(n, |ci| origin[ci]))
 }
 
 /// `__grapheme_extract($s, $size, $type, $offset)` → `[$string, $next]`, or
@@ -73,40 +103,7 @@ pub fn grapheme_extract_host(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpEr
         }
     }
     let rest = &bytes[start..];
-    // Lossy decode, remembering each char's original byte offset.
-    let mut text = String::new();
-    let mut origin: Vec<usize> = Vec::new();
-    let mut i = 0;
-    while i < rest.len() {
-        match std::str::from_utf8(&rest[i..]) {
-            Ok(t) => {
-                for (k, c) in t.char_indices() {
-                    origin.push(i + k);
-                    text.push(c);
-                }
-                break;
-            }
-            Err(e) => {
-                let good = e.valid_up_to();
-                let t = std::str::from_utf8(&rest[i..i + good]).unwrap_or("");
-                for (k, c) in t.char_indices() {
-                    origin.push(i + k);
-                    text.push(c);
-                }
-                origin.push(i + good);
-                text.push('\u{FFFD}');
-                i += good + e.error_len().unwrap_or(rest.len() - i - good);
-            }
-        }
-    }
-    // Char index of each byte offset in `text` → original offset.
-    let char_starts: Vec<usize> = text.char_indices().map(|(b, _)| b).collect();
-    let orig_of = |tb: usize| -> usize {
-        match char_starts.binary_search(&tb) {
-            Ok(ci) => origin[ci],
-            Err(_) => rest.len(),
-        }
-    };
+    let (text, orig_of) = lossy_origin(rest);
     let (mut end, mut taken, mut chars) = (0usize, 0i64, 0i64);
     for (gb, g) in text.grapheme_indices(true) {
         let g_end = orig_of(gb + g.len());
