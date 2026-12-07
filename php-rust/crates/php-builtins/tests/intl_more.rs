@@ -109,3 +109,41 @@ ctype_alnum,ctype_alpha,ctype_cntrl,ctype_digit,ctype_lower,ctype_graph,ctype_pr
 187 5
 "#);
 }
+
+#[test]
+fn intl_error_reset_before_zpp() {
+    // Most ext/intl functions clear the global error before parsing their
+    // arguments (*_METHOD_INIT_VARS), so a TypeError/ArgumentCountError leaves
+    // U_ZERO_ERROR; grapheme_*, IntlChar and transliterator_transliterate keep it.
+    let out = run(r#"
+ini_set('intl.use_exceptions', 0);
+$calls = [
+  fn() => intlcal_get([], 1), fn() => collator_create([]), fn() => numfmt_create([], 1), fn() => grapheme_strlen([]),
+  fn() => locale_get_primary_language([]), fn() => new MessageFormatter([], 'x'), fn() => MessageFormatter::create('en'),
+  fn() => IntlTimeZone::createTimeZone([]), fn() => new IntlGregorianCalendar([], 'en'), fn() => normalizer_normalize([]),
+  fn() => locale_compose(), fn() => IntlChar::ord([]), fn() => transliterator_transliterate([], 'a'), fn() => grapheme_str_split([]),
+  fn() => IntlCalendar::fromDateTime([]),
+];
+foreach ($calls as $i => $c) {
+  @numfmt_create('en', 999);
+  try { $c(); echo "$i ok"; } catch (Throwable $e) { echo "$i ", get_class($e); }
+  echo ' ', intl_get_error_code(), ' ', intl_get_error_message(), "\n";
+}
+"#);
+    assert_eq!(out, r#"0 TypeError 0 U_ZERO_ERROR
+1 TypeError 0 U_ZERO_ERROR
+2 TypeError 0 U_ZERO_ERROR
+3 TypeError 16 numfmt_create(): number formatter creation failed: U_UNSUPPORTED_ERROR
+4 TypeError 0 U_ZERO_ERROR
+5 TypeError 0 U_ZERO_ERROR
+6 ArgumentCountError 0 U_ZERO_ERROR
+7 TypeError 0 U_ZERO_ERROR
+8 TypeError 0 U_ZERO_ERROR
+9 TypeError 0 U_ZERO_ERROR
+10 ArgumentCountError 0 U_ZERO_ERROR
+11 TypeError 16 numfmt_create(): number formatter creation failed: U_UNSUPPORTED_ERROR
+12 TypeError 0 U_ZERO_ERROR
+13 TypeError 16 numfmt_create(): number formatter creation failed: U_UNSUPPORTED_ERROR
+14 TypeError 0 U_ZERO_ERROR
+"#);
+}

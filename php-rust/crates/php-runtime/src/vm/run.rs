@@ -1893,6 +1893,8 @@ impl<'m> super::Vm<'m> {
                         // A prelude callee is an internal function in PHP:
                         // zend_wrong_parameters_count_error's wording.
                         if self.frames[top].func.file.as_ref() == b"prelude" {
+                            let f = self.frames[top].func;
+                            self.intl_zpp_reset(f);
                             let s = if *required == 1 { "" } else { "s" };
                             return Err(PhpError::ArgumentCountError(format!(
                                 "{name}() expects {qualifier} {required} argument{s}, {argc} given"

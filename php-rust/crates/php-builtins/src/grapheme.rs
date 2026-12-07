@@ -22,6 +22,9 @@ fn bytes_at(args: &[Zval], ctx: &mut Ctx, idx: usize) -> Vec<u8> {
 /// `grapheme_str_split(string $string, int $length = 1): array|false` — split
 /// into chunks of `$length` grapheme clusters.
 pub fn grapheme_str_split(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    if matches!(args.first().map(|v| v.deref_clone()), Some(Zval::Array(_))) {
+        return Err(PhpError::TypeError("grapheme_str_split(): Argument #1 ($string) must be of type string, array given".to_string()));
+    }
     let bytes = bytes_at(args, ctx, 0);
     let length = args.get(1).map(|v| convert::to_long_cast(v, ctx.diags)).unwrap_or(1);
     // PHP bounds $length to 1..=0x3FFFFFFF.

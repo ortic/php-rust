@@ -1489,6 +1489,7 @@ impl<'m> Vm<'m> {
                     }
                     Ok(c) => self.frames[top].slots[i] = c,
                     Err(given) => {
+                        self.intl_zpp_reset(func);
                         return Err(self.arg_type_error(
                             func,
                             i + 1,
@@ -1524,6 +1525,7 @@ impl<'m> Vm<'m> {
                             match self.coerce_or_check_hint(val, &hint, strict) {
                                 Ok(c) => coerced.insert(k, c),
                                 Err(given) => {
+                                    self.intl_zpp_reset(func);
                                     return Err(self.arg_type_error(
                                         func,
                                         v + idx + 1,

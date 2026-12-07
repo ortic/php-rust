@@ -2539,7 +2539,7 @@ class IntlCalendar {
         $h = self::__open($fn, $tz, $locale ?? Locale::__default());
         return $h === null ? null : self::__wrap($h);
     }
-    public static function fromDateTime($datetime, ?string $locale = null): ?IntlCalendar {
+    public static function fromDateTime(DateTime|string $datetime, ?string $locale = null): ?IntlCalendar {
         return self::__fromDateTime('IntlCalendar::fromDateTime', $datetime, $locale);
     }
     public static function __fromDateTime($fn, $datetime, $locale) {
@@ -2790,6 +2790,7 @@ class IntlGregorianCalendar extends IntlCalendar {
         }
         $fn = self::$__fnName ?? 'IntlGregorianCalendar::__construct';
         self::$__fnName = null;
+        __intl_err_raw(0, ''); // the constructor body resets before its argument checks
         $a = func_get_args();
         if (count($a) > 2 && $fn === 'IntlGregorianCalendar::__construct') {
             __deprecated_from_caller('Calling IntlGregorianCalendar::__construct() with more than 2 arguments is deprecated, use either IntlGregorianCalendar::createFromDate() or IntlGregorianCalendar::createFromDateTime() instead');
@@ -2919,7 +2920,7 @@ function intlcal_equals(IntlCalendar $calendar, IntlCalendar $other): bool { ret
 function intlcal_get_skipped_wall_time_option(IntlCalendar $calendar): int { return $calendar->getSkippedWallTimeOption(); }
 function intlcal_set_repeated_wall_time_option(IntlCalendar $calendar, int $option): true { return $calendar->__setWallTime('intlcal_set_repeated_wall_time_option', 3, $option); }
 function intlcal_set_skipped_wall_time_option(IntlCalendar $calendar, int $option): true { return $calendar->__setWallTime('intlcal_set_skipped_wall_time_option', 4, $option); }
-function intlcal_from_date_time($datetime, ?string $locale = null): ?IntlCalendar { return IntlCalendar::__fromDateTime('intlcal_from_date_time', $datetime, $locale); }
+function intlcal_from_date_time(DateTime|string $datetime, ?string $locale = null): ?IntlCalendar { return IntlCalendar::__fromDateTime('intlcal_from_date_time', $datetime, $locale); }
 function intlcal_to_date_time(IntlCalendar $calendar): DateTime|false { return $calendar->__toDateTime('intlcal_to_date_time'); }
 function intlcal_get_error_code(IntlCalendar $calendar): int|false { return $calendar->getErrorCode(); }
 function intlcal_get_error_message(IntlCalendar $calendar): string|false { return $calendar->getErrorMessage(); }
