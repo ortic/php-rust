@@ -82,14 +82,17 @@ fn resolve_zone(label: &str) -> Option<ZoneRef> {
     if let Some(off) = parse_offset_label(label) {
         return Some(ZoneRef::Fixed { off, label: label.to_string() });
     }
-    if php_types::tz::is_valid_zone(label) {
-        return Some(ZoneRef::Named(label.to_string()));
+    // Abbreviations before identifiers: `new DateTimeZone('EST')` is type 2.
+    if let Some((off, _)) = crate::date_zone::abbr(label) {
+        return Some(ZoneRef::Fixed { off, label: label.to_ascii_uppercase() });
     }
-    None
+    php_types::tz::is_valid_zone(label).then(|| ZoneRef::Named(label.to_string()))
 }
 
 fn default_zone() -> ZoneRef {
-    resolve_zone(&php_types::tz::default_timezone()).unwrap_or(ZoneRef::Utc)
+    let n = php_types::tz::default_timezone();
+    // The default is always an identifier, even one named like an abbreviation.
+    if n != "UTC" && php_types::tz::is_valid_zone(&n) { ZoneRef::Named(n) } else { resolve_zone(&n).unwrap_or(ZoneRef::Utc) }
 }
 
 fn zone_view(zr: &ZoneRef, epoch: i64) -> ZoneView {
@@ -100,19 +103,10 @@ fn zone_view(zr: &ZoneRef, epoch: i64) -> ZoneView {
             name: "UTC".to_string(),
             isdst: false,
         },
-        ZoneRef::Fixed { off, label } => ZoneView {
-            off: *off,
-            // PHP's `T` for a fixed-offset zone is the "GMT±HHMM" pseudo
-            // abbreviation (oracle-pinned in the prelude's format()).
-            abbrev: format!(
-                "GMT{}{:02}{:02}",
-                if *off < 0 { '-' } else { '+' },
-                off.abs() / 3600,
-                off.abs() % 3600 / 60
-            ),
-            name: label.clone(),
-            isdst: false,
-        },
+        ZoneRef::Fixed { off, label } => {
+            let (abbrev, isdst) = crate::date_zone::fixed_abbrev(*off, label);
+            ZoneView { off: *off, abbrev, name: label.clone(), isdst }
+        }
         ZoneRef::Named(n) => match php_types::tz::offset_at(n, epoch) {
             Some(i) => ZoneView { off: i.off, abbrev: i.abbrev, name: n.clone(), isdst: i.isdst },
             None => ZoneView { off: 0, abbrev: "UTC".to_string(), name: n.clone(), isdst: false },
@@ -2260,7 +2254,13 @@ fn strtotime_in(trimmed: &str, base: i64, zr: &ZoneRef) -> Option<(i64, Option<S
     // zone (a "+1 day" across a DST jump keeps the wall time, spending 23 or
     // 25 real hours — oracle-pinned).
     let wall_base = base.saturating_add(zone_view(zr, base).off);
-    parse_relative(&lower, wall_base).map(|w| (zone_wall_to_epoch(zr, w), None))
+    parse_relative(&lower, wall_base).map(|w| (zone_wall_to_epoch(zr, w), None)).or_else(|| {
+        // A zone token in the string ("… CEST", "10:00 Europe/London"): the
+        // rest is read in that zone, which becomes the result's zone.
+        let (rest, label) = crate::date_zone::split_zone(trimmed, php_types::tz::is_valid_zone)?;
+        let (ts, inner) = strtotime_in(&rest, base, &resolve_zone(&label)?)?;
+        Some((ts, inner.or(Some(label))))
+    })
 }
 
 /// `__tz_offset(string $zone, int $ts)` (prelude-internal): `[offset_secs,

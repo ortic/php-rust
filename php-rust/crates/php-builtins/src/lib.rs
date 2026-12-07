@@ -17,6 +17,7 @@ mod ctype;
 mod curl;
 mod date;
 mod dateparse;
+mod date_zone;
 mod encoding;
 mod env;
 mod html;

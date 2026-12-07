@@ -90,6 +90,8 @@ const CORPUS: &[&str] = &[
     r#"var_dump(preg_match('/(?<n>a)(\((?:(?>[^()]+)|(?-1))*\))(x)?/', 'a(b(c)d)', $m)); echo json_encode($m); var_dump(preg_match('/(?<n>a)(\((?:[^()]|(?2))*\))/', 'a(())', $m)); echo json_encode($m);"#,
     // byte $offset into a non-/u subject with high bytes (Carbon isoFormat \G walk)
     r#"var_dump(preg_match('/\G(M|D)/', "年M月D日", $m, PREG_OFFSET_CAPTURE, 7)); var_dump($m); var_dump(preg_match_all('/a*/', "\xe9aaab", $m, PREG_OFFSET_CAPTURE, 1)); var_dump($m); var_dump(preg_match_all('/a/', 'aa', $m, 0, 9), $m, preg_last_error());"#,
+    // zone abbreviations and zone tokens inside date strings (timelib's table)
+    r#"foreach (['2017-07-12 10:00 CET', '2017-07-12 10:00 cest', '2017-07-12 10:00 (PDT)', '2017-01-12 10:00 America/New_York', '2017-07-12 10:00 GMT-0330', '2017-05-12 23:11:00 GMT+2', '2017-07-12 Europe/Paris +1 day'] as $s) { $d = new DateTime($s); echo $d->format('c e T I'), ' ', strtotime($s), "\n"; } $z = new DateTimeZone('est'); echo $z->getName(), ' ', $z->getOffset(new DateTime('@0')), "\n";"#,
 ];
 
 fn oracle_path() -> Option<String> {

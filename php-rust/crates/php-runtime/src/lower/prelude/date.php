@@ -48,9 +48,9 @@ class DateTimeZone {
             $tz = sprintf('%s%02d:%s', $m[1], (int)$m[2], isset($m[3]) && $m[3] !== '' ? $m[3] : '00');
         } elseif ($tz === 'z') {
             $tz = 'Z';
-        } elseif (__tz_offset($tz, 0) === false) {
+        } elseif (($zi = __tz_offset($tz, 0)) === false) {
             throw new DateInvalidTimeZoneException("DateTimeZone::__construct(): Unknown or bad timezone ($tz)");
-        }
+        } elseif (strcasecmp($zi[1], $tz) === 0) { $tz = $zi[1]; } // "cest" → "CEST"
         $this->__name = $tz;
     }
     public function getName() { return $this->__name; }
