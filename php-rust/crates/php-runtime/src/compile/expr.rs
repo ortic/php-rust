@@ -1015,8 +1015,7 @@ impl<'a> super::FnCompiler<'a> {
             // need the builtin's default value); anything else keeps the error.
             if let Some(pnames) = builtin_param_names(bname) {
                 let scratch = super::named_defaults::skipped_out_param(bname, args.len(), named, pnames).map(|oi| (oi, self.alloc_temp()));
-                let named = super::named_defaults::with_scratch(named, scratch, pnames, args.first().map_or(0, |a| a.line));
-                let r = reorder_named_args(bname, args, &named, pnames).map(|c| self.call(name, fallback, &c, &[]));
+                let r = reorder_named_args(bname, args, &super::named_defaults::with_scratch(named, scratch, pnames, args.first().map_or(0, |a| a.line)), pnames).map(|c| self.call(name, fallback, &c, &[]));
                 if scratch.is_some() { self.free_temp(); } if let Some(r) = r { return r; }
             }
             // Not a builtin at all: a user function declared in another unit
