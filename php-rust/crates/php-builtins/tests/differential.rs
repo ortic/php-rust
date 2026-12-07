@@ -102,6 +102,8 @@ const CORPUS: &[&str] = &[
     r#"var_dump(preg_match("/(a)(?<x>b)/n", "ab", $m), $m, preg_match("/(?n)(a)|(?-n)(b)/", "b", $m2), $m2, preg_match("/(?n:(a))(b)/", "ab", $m3), $m3); $f = 'preg_match'; $args = ['/(b)/', 'abc', &$mm, PREG_OFFSET_CAPTURE]; var_dump($f(...$args), $mm); $x = 1; $a = [&$x, 2]; $b = [...$a]; $b[0] = 5; var_dump($x); echo (new DateTime('2024-01-01'))->setTime(1, 2, 3, 1500000)->format('H:i:s.u');"#,
     // zone abbreviations and zone tokens inside date strings (timelib's table)
     r#"foreach (['2017-07-12 10:00 CET', '2017-07-12 10:00 cest', '2017-07-12 10:00 (PDT)', '2017-01-12 10:00 America/New_York', '2017-07-12 10:00 GMT-0330', '2017-05-12 23:11:00 GMT+2', '2017-07-12 Europe/Paris +1 day'] as $s) { $d = new DateTime($s); echo $d->format('c e T I'), ' ', strtotime($s), "\n"; } $z = new DateTimeZone('est'); echo $z->getName(), ' ', $z->getOffset(new DateTime('@0')), "\n";"#,
+    // defined()/constant() accept one leading namespace separator
+    r#"const _K = 3; var_dump(defined('\PHP_VERSION'), defined('\_K'), defined('\\'), constant('\PHP_EOL') === PHP_EOL, constant('\_K'));"#,
 ];
 
 fn oracle_path() -> Option<String> {

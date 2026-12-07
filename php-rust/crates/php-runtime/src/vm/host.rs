@@ -1857,6 +1857,7 @@ impl<'m> super::Vm<'m> {
             return Ok(Zval::Bool(false));
         };
         let cname = convert::to_zstr_cast(name_arg, &mut self.diags).as_bytes().to_vec();
+        let cname = match cname.strip_prefix(b"\\") { Some(r) if !r.is_empty() => r.to_vec(), _ => cname }; // `defined('\\PHP_EOL')`
         self.class_const_class_autoload(&cname);
         Ok(Zval::Bool(self.constant_known(&cname)))
     }
@@ -1869,6 +1870,7 @@ impl<'m> super::Vm<'m> {
             ));
         };
         let cname = convert::to_zstr_cast(name_arg, &mut self.diags).as_bytes().to_vec();
+        let cname = match cname.strip_prefix(b"\\") { Some(r) if !r.is_empty() => r.to_vec(), _ => cname };
         if let Some(v) = self.constants.get(&cname) {
             return Ok(v.clone());
         }
@@ -4097,10 +4099,7 @@ impl<'m> super::Vm<'m> {
             Some(a) => convert::to_long_cast(&a.deref_clone(), &mut self.diags),
             None => 0,
         };
-        let Some(start) = crate::preg::start_offset(subject, off) else {
-            crate::preg::set_last_error(1);
-            return Ok((Zval::Bool(false), Zval::Array(Rc::new(PhpArray::new()))));
-        };
+        let Some(start) = crate::preg::start_offset(subject, off) else { crate::preg::set_last_error(1); return Ok((Zval::Bool(false), Zval::Array(Rc::new(PhpArray::new())))); };
         let unicode = crate::preg::pattern_is_unicode(&pat);
         let Some(txt) = crate::preg::subject_text(&subject, unicode) else {
             // Invalid UTF-8 under /u: PREG_BAD_UTF8_ERROR → false, like PHP.
@@ -4148,10 +4147,7 @@ impl<'m> super::Vm<'m> {
         let latin1 = txt.is_latin1();
         let subj = txt.as_str().to_owned();
         let off = args.get(4).map_or(0, |a| convert::to_long_cast(&a.deref_clone(), &mut self.diags));
-        let Some(start) = crate::preg::start_offset(&subject, off) else {
-            crate::preg::set_last_error(1);
-            return Ok((Zval::Bool(false), Zval::Array(Rc::new(PhpArray::new()))));
-        };
+        let Some(start) = crate::preg::start_offset(&subject, off) else { crate::preg::set_last_error(1); return Ok((Zval::Bool(false), Zval::Array(Rc::new(PhpArray::new())))); };
         let start = if latin1 { crate::preg::latin1_view_offset(&subject, start) } else { start };
         let offset = flags & PREG_OFFSET_CAPTURE != 0;
         let as_null = flags & PREG_UNMATCHED_AS_NULL != 0;
