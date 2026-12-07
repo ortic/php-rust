@@ -147,6 +147,11 @@ class Pub { function __construct() {} } class Priv { private function __construc
 foreach (['A', 'I', 'T', 'E', 'Pub', 'Priv', 'Prot', 'Kid', 'N', 'Generator', 'stdClass', 'WeakReference'] as $c) echo $c, ' ', var_export((new ReflectionClass($c))->isInstantiable(), true), "\n";
 try { new WeakReference; } catch (Error $e) { echo $e->getMessage(), "\n"; }
 $o = new stdClass; $w = WeakReference::create($o); var_dump($w->get() === $o); unset($o); var_dump($w->get());"#,
+    // ReflectionMethod on an unknown class names the class, not the method
+    r#"set_error_handler(function ($n, $m) { echo "E$n $m\n"; return true; }); interface I {} trait T {} enum E {} class C {}
+foreach (['NoSuch\X', 'I', 'T', 'E', 'C'] as $c) { try { new ReflectionMethod($c, 'm'); } catch (Exception $e) { echo $e->getMessage(), "\n"; } }
+try { new ReflectionMethod('Zz::m'); } catch (Exception $e) { echo $e->getMessage(), "\n"; }
+try { new ReflectionMethod('Zz'); } catch (Exception $e) { echo $e->getMessage(), "\n"; } echo (new ReflectionMethod('ArrayObject::count'))->class, "\n";"#,
 ];
 
 fn oracle_path() -> Option<String> {

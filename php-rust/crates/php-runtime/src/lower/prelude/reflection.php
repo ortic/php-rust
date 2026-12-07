@@ -1103,6 +1103,12 @@ class ReflectionMethod extends ReflectionFunctionAbstract {
         // autoload-blind and would report "does not exist" for a not-yet-loaded
         // class).
         if (is_string($objectOrClass)) { class_exists(strpos($objectOrClass, '::') !== false ? explode('::', $objectOrClass, 2)[0] : $objectOrClass); }
+        if ($method === null && func_num_args() === 1) {
+            __deprecated_from_caller('Calling ReflectionMethod::__construct() with 1 argument is deprecated, use ReflectionMethod::createFromMethodName() instead');
+            if (is_string($objectOrClass) && strpos($objectOrClass, '::') === false) {
+                throw new ReflectionException('ReflectionMethod::__construct(): Argument #1 ($objectOrMethod) must be a valid method name');
+            }
+        }
         if ($method === null && is_string($objectOrClass) && strpos($objectOrClass, '::') !== false) {
             $parts = explode('::', $objectOrClass, 2);
             $objectOrClass = $parts[0]; $method = $parts[1];
@@ -1110,6 +1116,11 @@ class ReflectionMethod extends ReflectionFunctionAbstract {
         $this->__scope = is_object($objectOrClass) ? get_class($objectOrClass) : $objectOrClass;
         $this->name = $method;
         $this->__info = __reflect_method_info($this->__scope, $method);
+        if ($this->__info === false && !is_object($objectOrClass)
+            && !class_exists($objectOrClass, false) && !interface_exists($objectOrClass, false)
+            && !trait_exists($objectOrClass, false) && !enum_exists($objectOrClass, false)) {
+            throw new ReflectionException(sprintf('Class "%s" does not exist', $objectOrClass));
+        }
         if ($this->__info === false) {
             throw new ReflectionException(sprintf('Method %s::%s() does not exist', $this->__scope, $method));
         }
