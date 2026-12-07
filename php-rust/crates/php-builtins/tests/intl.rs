@@ -1462,3 +1462,38 @@ int(7)
 string(75) "grapheme_extract(): start not contained in string: U_ILLEGAL_ARGUMENT_ERROR"
 "#);
 }
+
+#[test]
+fn unconstructed_objects() {
+    let out = run(r#"
+class C2 extends Collator { function __construct() {} }
+class N2 extends NumberFormatter { function __construct() {} }
+class Z2 extends IntlTimeZone { function __construct() {} }
+$tests = [
+    fn() => (new C2)->compare('a', 'b'), fn() => (new N2)->format(1), fn() => clone new N2, fn() => clone new Z2,
+    fn() => (new Z2)->getID(), fn() => (new N2)->getErrorCode(),
+    fn() => (new NumberFormatter('en', NumberFormatter::DECIMAL))->__construct('en', NumberFormatter::DECIMAL),
+    fn() => IntlGregorianCalendar::createFromDate(2024, 0, 1)->equals((new ReflectionClass(IntlGregorianCalendar::class))->newInstanceWithoutConstructor()),
+    fn() => intlcal_is_equivalent_to(IntlGregorianCalendar::createFromDate(2024, 0, 1), (new ReflectionClass(IntlGregorianCalendar::class))->newInstanceWithoutConstructor()),
+];
+foreach ($tests as $t) { try { var_dump($t()); } catch (Throwable $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; } }
+print_r(new Z2); echo "\n";
+try { $d = new IntlDateFormatter('en', 1, 1); $d->__construct('en', 1, 1); } catch (Throwable $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; }
+"#);
+    assert_eq!(out, r#"Error: Object not initialized
+Error: Found unconstructed NumberFormatter
+Error: Cannot clone uninitialized NumberFormatter
+Error: Cannot clone uninitialized IntlTimeZone
+Error: Found unconstructed IntlTimeZone
+int(0)
+Error: NumberFormatter object is already constructed
+Error: IntlCalendar::equals(): Argument #2 is uninitialized
+Error: intlcal_is_equivalent_to(): Argument #2 ($other) is uninitialized
+Z2 Object
+(
+    [valid] => 
+)
+
+IntlException: IntlDateFormatter::__construct(): cannot call constructor twice
+"#);
+}

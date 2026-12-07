@@ -69,6 +69,7 @@ class NumberFormatter {
         $fn = self::$__quiet ?? 'NumberFormatter::__construct';
         $quiet = self::$__quiet !== null;
         self::$__quiet = null;
+        if ($this->__h !== 0) { throw new Error('NumberFormatter object is already constructed'); }
         __intl_err(0, '');
         if ($locale !== '' && (strlen($locale) > INTL_MAX_LOCALE_LEN || __intl_loc_iso3($locale) === '')) {
             throw new ValueError($fn . '(): Argument #1 ($locale) "' . $locale . '" is invalid');
@@ -86,7 +87,7 @@ class NumberFormatter {
         if ($st !== 0) { __intl_err($st, ''); }
     }
     public function __destruct() { if ($this->__h !== 0) { __intl_free($this->__h); } }
-    public function __clone() {
+    public function __clone() { if ($this->__h === 0) { throw new Error('Cannot clone uninitialized NumberFormatter'); }
         $h = __intl_clone($this->__h);
         $this->__h = $h;
         if ($h === 0) { throw new Error('Cannot clone object of class NumberFormatter'); }
@@ -108,7 +109,7 @@ class NumberFormatter {
         return false;
     }
 
-    public function format(int|float $num, int $type = self::TYPE_DEFAULT): string|false {
+    public function format(int|float $num, int $type = self::TYPE_DEFAULT): string|false { if ($this->__h === 0) { throw new Error('Found unconstructed NumberFormatter'); }
         return $this->__format('NumberFormatter::format', $num, $type);
     }
     public function __format($fn, $num, $type) {
@@ -123,7 +124,7 @@ class NumberFormatter {
         $r = __numfmt_format($this->__h, $type, $num);
         return $r === false ? $this->__fail($fn, 'Number formatting failed') : $r;
     }
-    public function formatCurrency(float $amount, string $currency): string|false {
+    public function formatCurrency(float $amount, string $currency): string|false { if ($this->__h === 0) { throw new Error('Found unconstructed NumberFormatter'); }
         return $this->__formatCurrency('NumberFormatter::formatCurrency', $amount, $currency);
     }
     public function __formatCurrency($fn, $amount, $currency) {
@@ -131,7 +132,7 @@ class NumberFormatter {
         $r = __numfmt_format_cur($this->__h, $amount, $currency);
         return $r === false ? $this->__fail($fn, 'Number formatting failed') : $r;
     }
-    public function parse(string $string, int $type = self::TYPE_DOUBLE, &$offset = null): int|float|false {
+    public function parse(string $string, int $type = self::TYPE_DOUBLE, &$offset = null): int|float|false { if ($this->__h === 0) { throw new Error('Found unconstructed NumberFormatter'); }
         return $this->__parse('NumberFormatter::parse', $string, $type, $offset, func_num_args() > 2);
     }
     public function __parse($fn, $string, $type, &$offset, $hasOffset) {
@@ -143,7 +144,7 @@ class NumberFormatter {
         if ($hasOffset) { $offset = __intl_pos(); }
         return $r === false ? $this->__fail($fn, 'Number parsing failed') : $r;
     }
-    public function parseCurrency(string $string, &$currency, &$offset = null): float|false {
+    public function parseCurrency(string $string, &$currency, &$offset = null): float|false { if ($this->__h === 0) { throw new Error('Found unconstructed NumberFormatter'); }
         return $this->__parseCurrency('NumberFormatter::parseCurrency', $string, $currency, $offset, func_num_args() > 2);
     }
     public function __parseCurrency($fn, $string, &$currency, &$offset, $hasOffset) {
@@ -155,7 +156,7 @@ class NumberFormatter {
         return $r;
     }
 
-    public function getAttribute(int $attribute): int|float|false {
+    public function getAttribute(int $attribute): int|float|false { if ($this->__h === 0) { throw new Error('Found unconstructed NumberFormatter'); }
         return $this->__getAttribute('NumberFormatter::getAttribute', $attribute);
     }
     public function __getAttribute($fn, $attribute) {
@@ -165,7 +166,7 @@ class NumberFormatter {
         if ($r === -1 || $r === -1.0) { return $this->__fail($fn, 'Error getting attribute value', U_UNSUPPORTED_ERROR); }
         return $r;
     }
-    public function setAttribute(int $attribute, int|float $value): bool {
+    public function setAttribute(int $attribute, int|float $value): bool { if ($this->__h === 0) { throw new Error('Found unconstructed NumberFormatter'); }
         return $this->__setAttribute('NumberFormatter::setAttribute', $attribute, $value);
     }
     public function __setAttribute($fn, $attribute, $value) {
@@ -174,22 +175,22 @@ class NumberFormatter {
         __numfmt_set_attr($this->__h, $attribute, $attribute === self::ROUNDING_INCREMENT ? (float)$value : (int)$value);
         return true;
     }
-    public function getTextAttribute(int $attribute): string|false {
+    public function getTextAttribute(int $attribute): string|false { if ($this->__h === 0) { throw new Error('Found unconstructed NumberFormatter'); }
         return $this->__getText('NumberFormatter::getTextAttribute', 0, $attribute, 'Error getting attribute value');
     }
-    public function setTextAttribute(int $attribute, string $value): bool {
+    public function setTextAttribute(int $attribute, string $value): bool { if ($this->__h === 0) { throw new Error('Found unconstructed NumberFormatter'); }
         return $this->__setText('NumberFormatter::setTextAttribute', 0, $attribute, $value, 'Error setting text attribute');
     }
-    public function getSymbol(int $symbol): string|false {
+    public function getSymbol(int $symbol): string|false { if ($this->__h === 0) { throw new Error('Found unconstructed NumberFormatter'); }
         return $this->__getText('NumberFormatter::getSymbol', 1, $symbol, 'Error getting symbol value');
     }
-    public function setSymbol(int $symbol, string $value): bool {
+    public function setSymbol(int $symbol, string $value): bool { if ($this->__h === 0) { throw new Error('Found unconstructed NumberFormatter'); }
         return $this->__setText('NumberFormatter::setSymbol', 1, $symbol, $value, 'Error setting symbol value');
     }
-    public function getPattern(): string|false {
+    public function getPattern(): string|false { if ($this->__h === 0) { throw new Error('Found unconstructed NumberFormatter'); }
         return $this->__getText('NumberFormatter::getPattern', 2, 0, 'Error getting formatter pattern');
     }
-    public function setPattern(string $pattern): bool {
+    public function setPattern(string $pattern): bool { if ($this->__h === 0) { throw new Error('Found unconstructed NumberFormatter'); }
         return $this->__setText('NumberFormatter::setPattern', 2, 0, $pattern, 'Error setting pattern value');
     }
     public function __getText($fn, $kind, $tag, $msg) {
@@ -214,7 +215,7 @@ class NumberFormatter {
         }
         return __numfmt_set_text($this->__h, $kind, $tag, $value) === false ? $this->__fail($fn, $msg) : true;
     }
-    public function getLocale(int $type = ULOC_ACTUAL_LOCALE): string|false {
+    public function getLocale(int $type = ULOC_ACTUAL_LOCALE): string|false { if ($this->__h === 0) { throw new Error('Found unconstructed NumberFormatter'); }
         return $this->__getLocale('NumberFormatter::getLocale', $type);
     }
     public function __getLocale($fn, $type) {
@@ -322,7 +323,7 @@ class Collator {
         return false;
     }
 
-    public function compare(string $string1, string $string2): int|false {
+    public function compare(string $string1, string $string2): int|false { if ($this->__h === 0) { throw new Error('Object not initialized'); }
         return $this->__compare('Collator::compare', $string1, $string2);
     }
     public function __compare($fn, $a, $b) {
@@ -353,17 +354,17 @@ class Collator {
     public function __cmpFor($flags) {
         return [$this, $flags === self::SORT_NUMERIC ? '__cmpNumeric' : ($flags === self::SORT_STRING ? '__cmpString' : '__cmpRegular')];
     }
-    public function sort(array &$array, int $flags = self::SORT_REGULAR): bool {
+    public function sort(array &$array, int $flags = self::SORT_REGULAR): bool { if ($this->__h === 0) { throw new Error('Object not initialized'); }
         $this->__reset();
         usort($array, $this->__cmpFor($flags));
         return true;
     }
-    public function asort(array &$array, int $flags = self::SORT_REGULAR): bool {
+    public function asort(array &$array, int $flags = self::SORT_REGULAR): bool { if ($this->__h === 0) { throw new Error('Object not initialized'); }
         $this->__reset();
         uasort($array, $this->__cmpFor($flags));
         return true;
     }
-    public function sortWithSortKeys(array &$array): bool {
+    public function sortWithSortKeys(array &$array): bool { if ($this->__h === 0) { throw new Error('Object not initialized'); }
         $this->__reset();
         $keys = [];
         foreach ($array as $v) { $keys[] = [(string)__coll_sortkey($this->__h, (string)$v), $v]; }
@@ -371,7 +372,7 @@ class Collator {
         $array = array_column($keys, 1);
         return true;
     }
-    public function getSortKey(string $string): string|false {
+    public function getSortKey(string $string): string|false { if ($this->__h === 0) { throw new Error('Object not initialized'); }
         return $this->__getSortKey('Collator::getSortKey', $string);
     }
     public function __getSortKey($fn, $s) {
@@ -396,7 +397,7 @@ class Collator {
     }
     public function getStrength(): int { $this->__reset(); return __coll_attr($this->__h, -1); }
     public function setStrength(int $strength): bool { $this->__reset(); __coll_set_attr($this->__h, -1, $strength); return true; }
-    public function getLocale(int $type): string|false {
+    public function getLocale(int $type): string|false { if ($this->__h === 0) { throw new Error('Object not initialized'); }
         return $this->__getLocale('Collator::getLocale', $type);
     }
     public function __getLocale($fn, $type) {
@@ -929,6 +930,11 @@ class IntlDateFormatter {
         $quiet = self::$__quiet !== null;
         self::$__quiet = null;
         __intl_err(0, '');
+        if ($this->__h !== 0) {
+            __intl_err(U_ILLEGAL_ARGUMENT_ERROR, $fn . '(): cannot call constructor twice');
+            if (!$quiet) { throw new IntlException($fn . '(): cannot call constructor twice'); }
+            return;
+        }
         $locale = ($locale === null || $locale === '') ? Locale::__default() : $locale;
         if (strlen($locale) > INTL_MAX_LOCALE_LEN || __intl_loc_iso3($locale) === '') {
             throw new ValueError($fn . '(): Argument #1 ($locale) "' . $locale . '" is invalid');
@@ -966,7 +972,7 @@ class IntlDateFormatter {
         $this->__loc = $locale;
     }
     public function __destruct() { if ($this->__h !== 0) { __intl_free($this->__h); } }
-    public function __clone() {
+    public function __clone() { if ($this->__h === 0) { throw new Error('Cannot clone uninitialized IntlDateFormatter'); }
         $h = __intl_clone($this->__h);
         $this->__h = $h;
         if ($h === 0) { throw new Error('Cannot clone object of class IntlDateFormatter'); }
@@ -1030,7 +1036,7 @@ class IntlDateFormatter {
         }
         return $this->__fail($fn, 'invalid PHP type for date', U_ILLEGAL_ARGUMENT_ERROR);
     }
-    public function format($datetime): string|false { return $this->__format('IntlDateFormatter::format', $datetime); }
+    public function format($datetime): string|false { if ($this->__h === 0) { throw new Error('Found unconstructed IntlDateFormatter'); } return $this->__format('IntlDateFormatter::format', $datetime); }
     public function __format($fn, $datetime) {
         $this->__reset();
         $ms = $this->__millis($fn, $datetime);
@@ -1073,7 +1079,7 @@ class IntlDateFormatter {
         if ($r !== false) { __intl_err_raw($ec, $em); }
         return $r;
     }
-    public function parse(string $string, &$offset = null): int|float|false {
+    public function parse(string $string, &$offset = null): int|float|false { if ($this->__h === 0) { throw new Error('Found unconstructed IntlDateFormatter'); }
         return $this->__parse('IntlDateFormatter::parse', $string, $offset, func_num_args() > 1);
     }
     public function __parse($fn, $string, &$offset, $hasOffset) {
@@ -1084,10 +1090,10 @@ class IntlDateFormatter {
         $r /= 1000;
         return ($r > PHP_INT_MAX || $r < PHP_INT_MIN) ? $r : (int)$r;
     }
-    public function getDateType(): int|false { $this->__reset(); return $this->__date; }
-    public function getTimeType(): int|false { $this->__reset(); return $this->__time; }
-    public function getCalendar(): int|false { $this->__reset(); return $this->__cal; }
-    public function setCalendar($calendar): bool { return $this->__setCalendar('IntlDateFormatter::setCalendar', $calendar); }
+    public function getDateType(): int|false { if ($this->__h === 0) { throw new Error('Found unconstructed IntlDateFormatter'); } $this->__reset(); return $this->__date; }
+    public function getTimeType(): int|false { if ($this->__h === 0) { throw new Error('Found unconstructed IntlDateFormatter'); } $this->__reset(); return $this->__time; }
+    public function getCalendar(): int|false { if ($this->__h === 0) { throw new Error('Found unconstructed IntlDateFormatter'); } $this->__reset(); return $this->__cal; }
+    public function setCalendar($calendar): bool { if ($this->__h === 0) { throw new Error('Found unconstructed IntlDateFormatter'); } return $this->__setCalendar('IntlDateFormatter::setCalendar', $calendar); }
     public function __setCalendar($fn, $calendar) {
         $this->__reset();
         $calendar ??= self::GREGORIAN;
@@ -1105,21 +1111,21 @@ class IntlDateFormatter {
         $this->__cal = $calendar;
         return true;
     }
-    public function getTimeZoneId(): string|false { $this->__reset(); return __datefmt_get($this->__h, 2); }
-    public function getTimeZone(): IntlTimeZone|false {
+    public function getTimeZoneId(): string|false { if ($this->__h === 0) { throw new Error('Found unconstructed IntlDateFormatter'); } $this->__reset(); return __datefmt_get($this->__h, 2); }
+    public function getTimeZone(): IntlTimeZone|false { if ($this->__h === 0) { throw new Error('Found unconstructed IntlDateFormatter'); }
         $this->__reset();
         $id = __datefmt_get($this->__h, 2);
         return $id === false ? $this->__fail('IntlDateFormatter::getTimeZone', 'Unable to get time zone') : IntlTimeZone::__wrap($id);
     }
-    public function getCalendarObject(): IntlCalendar|false|null {
+    public function getCalendarObject(): IntlCalendar|false|null { if ($this->__h === 0) { throw new Error('Found unconstructed IntlDateFormatter'); }
         $this->__reset();
         $h = __datefmt_cal(0, $this->__h);
         return $h === 0 ? $this->__fail('IntlDateFormatter::getCalendarObject', 'Unable to clone the calendar') : IntlCalendar::__wrap($h);
     }
-    public function parseToCalendar(string $string, &$offset = null): int|float|false {
+    public function parseToCalendar(string $string, &$offset = null): int|float|false { if ($this->__h === 0) { throw new Error('Found unconstructed IntlDateFormatter'); }
         return $this->__parseCal('IntlDateFormatter::parseToCalendar', 2, $string, $offset, func_num_args() > 1);
     }
-    public function localtime(string $string, &$offset = null): array|false {
+    public function localtime(string $string, &$offset = null): array|false { if ($this->__h === 0) { throw new Error('Found unconstructed IntlDateFormatter'); }
         return $this->__parseCal('IntlDateFormatter::localtime', 3, $string, $offset, func_num_args() > 1);
     }
     // Both parse into the formatter's own calendar (fields the text lacks
@@ -1133,30 +1139,30 @@ class IntlDateFormatter {
         $r /= 1000;
         return ($r > PHP_INT_MAX || $r < PHP_INT_MIN) ? $r : (int)$r;
     }
-    public function setTimeZone($timezone): bool { return $this->__setTimeZone('IntlDateFormatter::setTimeZone', $timezone); }
+    public function setTimeZone($timezone): bool { if ($this->__h === 0) { throw new Error('Found unconstructed IntlDateFormatter'); } return $this->__setTimeZone('IntlDateFormatter::setTimeZone', $timezone); }
     public function __setTimeZone($fn, $timezone) {
         $this->__reset();
         $id = self::__tz($fn, $timezone);
         return __datefmt_set($this->__h, 2, $id) === false ? $this->__fail($fn, 'Error setting time zone') : true;
     }
-    public function getPattern(): string|false {
+    public function getPattern(): string|false { if ($this->__h === 0) { throw new Error('Found unconstructed IntlDateFormatter'); }
         $this->__reset();
         $r = __datefmt_get($this->__h, 0);
         return $r === false ? $this->__fail('IntlDateFormatter::getPattern', 'Error getting formatter pattern') : $r;
     }
-    public function setPattern(string $pattern): bool { return $this->__setPattern('IntlDateFormatter::setPattern', $pattern); }
+    public function setPattern(string $pattern): bool { if ($this->__h === 0) { throw new Error('Found unconstructed IntlDateFormatter'); } return $this->__setPattern('IntlDateFormatter::setPattern', $pattern); }
     public function __setPattern($fn, $pattern) {
         $this->__reset();
         return __datefmt_set($this->__h, 0, $pattern) === false
             ? $this->__fail($fn, 'Error converting pattern to UTF-16') : true;
     }
-    public function getLocale(int $type = ULOC_ACTUAL_LOCALE): string|false {
+    public function getLocale(int $type = ULOC_ACTUAL_LOCALE): string|false { if ($this->__h === 0) { throw new Error('Found unconstructed IntlDateFormatter'); }
         $this->__reset();
         $r = __intl_obj_locale($this->__h, $type);
         return $r === false ? $this->__fail('IntlDateFormatter::getLocale', 'Error getting locale') : $r;
     }
-    public function isLenient(): bool { $this->__reset(); return __datefmt_get($this->__h, 1); }
-    public function setLenient(bool $lenient): void { $this->__reset(); __datefmt_set($this->__h, 1, $lenient); }
+    public function isLenient(): bool { if ($this->__h === 0) { throw new Error('Found unconstructed IntlDateFormatter'); } $this->__reset(); return __datefmt_get($this->__h, 1); }
+    public function setLenient(bool $lenient): void { if ($this->__h === 0) { throw new Error('Found unconstructed IntlDateFormatter'); } $this->__reset(); __datefmt_set($this->__h, 1, $lenient); }
     public function getErrorCode(): int { __intl_err(0, ''); return $this->__ec; }
     public function getErrorMessage(): string {
         __intl_err(0, '');
@@ -1601,7 +1607,7 @@ class Spoofchecker {
         if ($this->__h === 0) { throw new IntlException('Spoofchecker::__construct(): spoofchecker: unable to open ICU Spoof Checker'); }
     }
     public function __destruct() { if ($this->__h !== 0) { __intl_free($this->__h); } }
-    public function __clone() {
+    public function __clone() { if ($this->__h === 0) { throw new Error('Cannot clone uninitialized SpoofChecker'); }
         $this->__h = __intl_clone($this->__h);
         if ($this->__h === 0) { throw new Error('Cannot clone object of class Spoofchecker'); }
     }
@@ -1609,32 +1615,32 @@ class Spoofchecker {
         $st = __intl_status();
         __warning_from_caller('Spoofchecker::' . $fn . '(): (' . $st . ') ' . intl_error_name($st));
     }
-    public function isSuspicious(string $string, &$errorCode = null): bool {
+    public function isSuspicious(string $string, &$errorCode = null): bool { if ($this->__h === 0) { throw new Error('Found unconstructed Spoofchecker'); }
         $r = __spoof(1, $this->__h, $string, 0);
         if ($r === false) { $this->__warn('isSuspicious'); return true; }
         if (func_num_args() > 1) { $errorCode = $r; }
         return $r !== 0;
     }
-    public function areConfusable(string $string1, string $string2, &$errorCode = null): bool {
+    public function areConfusable(string $string1, string $string2, &$errorCode = null): bool { if ($this->__h === 0) { throw new Error('Found unconstructed Spoofchecker'); }
         $r = __spoof(2, $this->__h, $string1, $string2);
         if ($r === false) { $this->__warn('areConfusable'); return true; }
         if (func_num_args() > 2) { $errorCode = $r; }
         return $r !== 0;
     }
-    public function setAllowedLocales(string $locales): void {
+    public function setAllowedLocales(string $locales): void { if ($this->__h === 0) { throw new Error('Found unconstructed Spoofchecker'); }
         if (__spoof(4, $this->__h, $locales, 0) === false) { $this->__warn('setAllowedLocales'); }
     }
-    public function setChecks(int $checks): void {
+    public function setChecks(int $checks): void { if ($this->__h === 0) { throw new Error('Found unconstructed Spoofchecker'); }
         if (__spoof(3, $this->__h, $checks, 0) === false) { $this->__warn('setChecks'); }
     }
-    public function setRestrictionLevel(int $level): void {
+    public function setRestrictionLevel(int $level): void { if ($this->__h === 0) { throw new Error('Found unconstructed Spoofchecker'); }
         if (!in_array($level, [self::ASCII, self::SINGLE_SCRIPT_RESTRICTIVE, self::HIGHLY_RESTRICTIVE,
                                self::MODERATELY_RESTRICTIVE, self::MINIMALLY_RESTRICTIVE, self::UNRESTRICTIVE], true)) {
             throw new ValueError('Spoofchecker::setRestrictionLevel(): Argument #1 ($level) must be one of Spoofchecker::ASCII, Spoofchecker::SINGLE_SCRIPT_RESTRICTIVE, Spoofchecker::HIGHLY_RESTRICTIVE, Spoofchecker::MODERATELY_RESTRICTIVE, Spoofchecker::MINIMALLY_RESTRICTIVE, or Spoofchecker::UNRESTRICTIVE');
         }
         __spoof(5, $this->__h, $level, 0);
     }
-    public function setAllowedChars(string $pattern, int $patternOptions = 0): void {
+    public function setAllowedChars(string $pattern, int $patternOptions = 0): void { if ($this->__h === 0) { throw new Error('Found unconstructed Spoofchecker'); }
         if (!in_array($patternOptions, [0, self::IGNORE_SPACE, self::CASE_INSENSITIVE, self::ADD_CASE_MAPPINGS,
                                         self::SIMPLE_CASE_INSENSITIVE, self::IGNORE_SPACE | self::CASE_INSENSITIVE,
                                         self::IGNORE_SPACE | self::ADD_CASE_MAPPINGS,
@@ -1681,7 +1687,7 @@ class MessageFormatter {
         if ($st !== 0) { __intl_err($st, ''); }
     }
     public function __destruct() { if ($this->__h !== 0) { __intl_free($this->__h); } }
-    public function __clone() {
+    public function __clone() { if ($this->__h === 0) { throw new Error('Cannot clone uninitialized MessageFormatter'); }
         $this->__h = __intl_clone($this->__h);
         if ($this->__h === 0) { throw new Error('Cannot clone object of class MessageFormatter'); }
     }
@@ -1701,7 +1707,7 @@ class MessageFormatter {
         return false;
     }
 
-    public function format(array $values): string|false { return $this->__format('MessageFormatter::format', $values); }
+    public function format(array $values): string|false { if ($this->__h === 0) { throw new Error('Found unconstructed MessageFormatter'); } return $this->__format('MessageFormatter::format', $values); }
     public function __format($fn, $values) {
         $this->__reset();
         return $this->__doFormat($fn, $values);
@@ -1757,7 +1763,7 @@ class MessageFormatter {
         if ($r !== false) { __intl_err(0, null); }
         return $r;
     }
-    public function parse(string $string): array|false { return $this->__parse('MessageFormatter::parse', $string); }
+    public function parse(string $string): array|false { if ($this->__h === 0) { throw new Error('Found unconstructed MessageFormatter'); } return $this->__parse('MessageFormatter::parse', $string); }
     public function __parse($fn, $string) {
         $this->__reset();
         $r = __msgfmt(3, $this->__h, $string);
@@ -1776,7 +1782,7 @@ class MessageFormatter {
         __intl_err(0, null);
         return $r;
     }
-    public function setPattern(string $pattern): bool { return $this->__setPattern('MessageFormatter::setPattern', $pattern); }
+    public function setPattern(string $pattern): bool { if ($this->__h === 0) { throw new Error('Found unconstructed MessageFormatter'); } return $this->__setPattern('MessageFormatter::setPattern', $pattern); }
     public function __setPattern($fn, $pattern) {
         $this->__reset();
         $r = __msgfmt(4, $this->__h, $pattern);
@@ -1786,8 +1792,8 @@ class MessageFormatter {
         $this->__kinds = null;
         return true;
     }
-    public function getPattern(): string|false { $this->__reset(); return $this->__pat; }
-    public function getLocale(): string { $this->__reset(); return __msgfmt(5, $this->__h); }
+    public function getPattern(): string|false { if ($this->__h === 0) { throw new Error('Found unconstructed MessageFormatter'); } $this->__reset(); return $this->__pat; }
+    public function getLocale(): string { if ($this->__h === 0) { throw new Error('Found unconstructed MessageFormatter'); } $this->__reset(); return __msgfmt(5, $this->__h); }
     public function getErrorCode(): int { __intl_err(0, ''); return $this->__ec; }
     public function getErrorMessage(): string {
         __intl_err(0, '');
@@ -2094,7 +2100,9 @@ class IntlTimeZone {
 
     private function __construct() {}
     public static function __wrap($id) { $z = new IntlTimeZone(); $z->__id = __tz(0, $id, 0, false)[0]; return $z; }
+    public function __clone() { if ($this->__id === '') { throw new Error('Cannot clone uninitialized IntlTimeZone'); } }
     public function __debugInfo() {
+        if ($this->__id === '') { return ['valid' => false]; }
         $i = __tz(0, $this->__id, microtime(true) * 1000, false);
         return ['valid' => true, 'id' => $this->__id, 'rawOffset' => $i[1], 'currentOffset' => $i[4] + $i[5]];
     }
@@ -2195,11 +2203,11 @@ class IntlTimeZone {
         return $r === false ? false : $r[0];
     }
 
-    public function getID(): string|false { $this->__reset(); return $this->__id; }
-    public function getRawOffset(): int { $this->__reset(); return __tz(0, $this->__id, 0, false)[1]; }
-    public function getDSTSavings(): int { $this->__reset(); return __tz(0, $this->__id, 0, false)[2]; }
-    public function useDaylightTime(): bool { $this->__reset(); return __tz(0, $this->__id, 0, false)[3] === 1; }
-    public function getOffset(float $timestamp, bool $local, &$rawOffset, &$dstOffset): bool {
+    public function getID(): string|false { if ($this->__id === '') { throw new Error('Found unconstructed IntlTimeZone'); } $this->__reset(); return $this->__id; }
+    public function getRawOffset(): int { if ($this->__id === '') { throw new Error('Found unconstructed IntlTimeZone'); } $this->__reset(); return __tz(0, $this->__id, 0, false)[1]; }
+    public function getDSTSavings(): int { if ($this->__id === '') { throw new Error('Found unconstructed IntlTimeZone'); } $this->__reset(); return __tz(0, $this->__id, 0, false)[2]; }
+    public function useDaylightTime(): bool { if ($this->__id === '') { throw new Error('Found unconstructed IntlTimeZone'); } $this->__reset(); return __tz(0, $this->__id, 0, false)[3] === 1; }
+    public function getOffset(float $timestamp, bool $local, &$rawOffset, &$dstOffset): bool { if ($this->__id === '') { throw new Error('Found unconstructed IntlTimeZone'); }
         $this->__reset();
         $i = __tz(0, $this->__id, $timestamp, $local);
         if ($i[6] === 1) { return $this->__fail('IntlTimeZone::getOffset', 'error obtaining offset', U_ILLEGAL_ARGUMENT_ERROR); }
@@ -2207,14 +2215,14 @@ class IntlTimeZone {
         $dstOffset = $i[5];
         return true;
     }
-    public function hasSameRules(IntlTimeZone $other): bool { $this->__reset(); return __tz(2, $this->__id, $other->__id); }
-    public function getDisplayName(bool $dst = false, int $style = self::DISPLAY_LONG, ?string $locale = null): string|false {
+    public function hasSameRules(IntlTimeZone $other): bool { if ($this->__id === '') { throw new Error('Found unconstructed IntlTimeZone'); } $this->__reset(); return __tz(2, $this->__id, $other->__id); }
+    public function getDisplayName(bool $dst = false, int $style = self::DISPLAY_LONG, ?string $locale = null): string|false { if ($this->__id === '') { throw new Error('Found unconstructed IntlTimeZone'); }
         $this->__reset();
         if ($style < 1 || $style > 8) { return $this->__fail('IntlTimeZone::getDisplayName', 'wrong display type', U_ILLEGAL_ARGUMENT_ERROR); }
         $r = __tz(1, $this->__id, $dst, $style, ($locale === null || $locale === '') ? Locale::__default() : $locale);
         return $r === false ? $this->__fail('IntlTimeZone::getDisplayName', 'error obtaining display name', __intl_status()) : $r;
     }
-    public function toDateTimeZone(): DateTimeZone|false {
+    public function toDateTimeZone(): DateTimeZone|false { if ($this->__id === '') { throw new Error('Found unconstructed IntlTimeZone'); }
         $this->__reset();
         $id = $this->__id;
         if (strncmp($id, 'GMT+', 4) === 0 || strncmp($id, 'GMT-', 4) === 0) { $id = substr($id, 3); }
@@ -2289,7 +2297,7 @@ class IntlCalendar {
     private function __construct() {}
     public function __destruct() { if ($this->__h !== 0) { __intl_free($this->__h); } }
     public function __hid() { return $this->__h; }
-    public function __clone() {
+    public function __clone() { if ($this->__h === 0) { throw new Error('Cannot clone uninitialized IntlCalendar'); }
         $h = __intl_clone($this->__h);
         $this->__h = $h;
         if ($h === 0) { throw new Error('Cannot clone object of class ' . get_class($this)); }
@@ -2389,25 +2397,25 @@ class IntlCalendar {
     }
     public static function getNow(): float { return __cal(14, 0); }
 
-    public function getTime(): float|false { return $this->__getTime('IntlCalendar::getTime'); }
+    public function getTime(): float|false { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } return $this->__getTime('IntlCalendar::getTime'); }
     public function __getTime($fn) {
         $this->__reset();
         $r = __cal(2, $this->__h);
         return $r === false ? $this->__fail($fn, 'error calling ICU Calendar::getTime') : $r;
     }
-    public function setTime(float $timestamp): bool { return $this->__setTime('IntlCalendar::setTime', $timestamp); }
+    public function setTime(float $timestamp): bool { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } return $this->__setTime('IntlCalendar::setTime', $timestamp); }
     public function __setTime($fn, $ms) {
         $this->__reset();
         return __cal(3, $this->__h, $ms) === false ? $this->__fail($fn, 'Call to ICU method has failed') : true;
     }
-    public function get(int $field): int|false { return $this->__get('IntlCalendar::get', $field); }
+    public function get(int $field): int|false { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } return $this->__get('IntlCalendar::get', $field); }
     public function __get($fn, $field) { self::__field($fn, $field); return $this->__op($fn, 0, $field); }
-    public function add(int $field, int $value): bool { return $this->__add('IntlCalendar::add', $field, $value); }
+    public function add(int $field, int $value): bool { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } return $this->__add('IntlCalendar::add', $field, $value); }
     public function __add($fn, $field, $value) {
         self::__field($fn, $field);
         return $this->__op($fn, 2, $field, $value) !== false;
     }
-    public function roll(int $field, $value): bool { return $this->__roll('IntlCalendar::roll', $field, $value); }
+    public function roll(int $field, $value): bool { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } return $this->__roll('IntlCalendar::roll', $field, $value); }
     public function __roll($fn, $field, $value) {
         self::__field($fn, $field);
         if (is_bool($value)) {
@@ -2416,26 +2424,26 @@ class IntlCalendar {
         }
         return $this->__op($fn, 3, $field, (int)$value) !== false;
     }
-    public function clear(?int $field = null): true { return $this->__clear('IntlCalendar::clear', $field); }
+    public function clear(?int $field = null): true { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } return $this->__clear('IntlCalendar::clear', $field); }
     public function __clear($fn, $field) {
         if ($field !== null) { self::__field($fn, $field); }
         $this->__op($fn, 4, $field ?? -1);
         return true;
     }
-    public function isSet(int $field): bool { return $this->__isSet('IntlCalendar::isSet', $field); }
+    public function isSet(int $field): bool { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } return $this->__isSet('IntlCalendar::isSet', $field); }
     public function __isSet($fn, $field) { self::__field($fn, $field); return $this->__op($fn, 5, $field) === 1; }
-    public function getMinimum(int $field): int|false { return $this->__limit('IntlCalendar::getMinimum', 0, $field); }
-    public function getMaximum(int $field): int|false { return $this->__limit('IntlCalendar::getMaximum', 1, $field); }
-    public function getGreatestMinimum(int $field): int|false { return $this->__limit('IntlCalendar::getGreatestMinimum', 2, $field); }
-    public function getLeastMaximum(int $field): int|false { return $this->__limit('IntlCalendar::getLeastMaximum', 3, $field); }
-    public function getActualMinimum(int $field): int|false { return $this->__limit('IntlCalendar::getActualMinimum', 4, $field); }
-    public function getActualMaximum(int $field): int|false { return $this->__limit('IntlCalendar::getActualMaximum', 5, $field); }
+    public function getMinimum(int $field): int|false { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } return $this->__limit('IntlCalendar::getMinimum', 0, $field); }
+    public function getMaximum(int $field): int|false { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } return $this->__limit('IntlCalendar::getMaximum', 1, $field); }
+    public function getGreatestMinimum(int $field): int|false { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } return $this->__limit('IntlCalendar::getGreatestMinimum', 2, $field); }
+    public function getLeastMaximum(int $field): int|false { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } return $this->__limit('IntlCalendar::getLeastMaximum', 3, $field); }
+    public function getActualMinimum(int $field): int|false { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } return $this->__limit('IntlCalendar::getActualMinimum', 4, $field); }
+    public function getActualMaximum(int $field): int|false { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } return $this->__limit('IntlCalendar::getActualMaximum', 5, $field); }
     public function __limit($fn, $kind, $field) { self::__field($fn, $field); return $this->__op($fn, 6 + $kind, $field); }
-    public function fieldDifference(float $timestamp, int $field): int|false {
+    public function fieldDifference(float $timestamp, int $field): int|false { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); }
         return $this->__fieldDifference('IntlCalendar::fieldDifference', $timestamp, $field);
     }
     public function __fieldDifference($fn, $ms, $field) { self::__field($fn, $field, 2); return $this->__op($fn, 12, $field, 0, $ms); }
-    public function set(int $year, int $month, ?int $dayOfMonth = null, ?int $hour = null, ?int $minute = null, ?int $second = null): true {
+    public function set(int $year, int $month, ?int $dayOfMonth = null, ?int $hour = null, ?int $minute = null, ?int $second = null): true { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); }
         $a = func_get_args();
         if (count($a) > 2) {
             __deprecated_from_caller('Calling IntlCalendar::set() with more than 2 arguments is deprecated, use either IntlCalendar::setDate() or IntlCalendar::setDateTime() instead');
@@ -2462,25 +2470,25 @@ class IntlCalendar {
             if (array_key_exists($i, $a) && $a[$i] !== null) { __cal(1, $this->__h, 1, $f, $a[$i], 0); }
         }
     }
-    public function setDate(int $year, int $month, int $dayOfMonth): void { $this->__reset(); $this->__fields([$year, $month, $dayOfMonth]); }
-    public function setDateTime(int $year, int $month, int $dayOfMonth, int $hour, int $minute, ?int $second = null): void {
+    public function setDate(int $year, int $month, int $dayOfMonth): void { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } $this->__reset(); $this->__fields([$year, $month, $dayOfMonth]); }
+    public function setDateTime(int $year, int $month, int $dayOfMonth, int $hour, int $minute, ?int $second = null): void { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); }
         $this->__reset();
         $this->__fields([$year, $month, $dayOfMonth, $hour, $minute, $second]);
     }
-    public function getTimeZone(): IntlTimeZone|false {
+    public function getTimeZone(): IntlTimeZone|false { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); }
         $this->__reset();
         $id = __cal(10, $this->__h);
         return $id === false ? $this->__fail('IntlCalendar::getTimeZone', 'Call to ICU method has failed') : IntlTimeZone::__wrap($id);
     }
-    public function setTimeZone($timezone): bool { return $this->__setTimeZone('IntlCalendar::setTimeZone', $timezone); }
+    public function setTimeZone($timezone): bool { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } return $this->__setTimeZone('IntlCalendar::setTimeZone', $timezone); }
     public function __setTimeZone($fn, $timezone) {
         $this->__reset();
         if ($timezone === null) { return true; }
         $id = IntlDateFormatter::__tz($fn, $timezone);
         return __cal(11, $this->__h, $id) === false ? $this->__fail($fn, 'Call to ICU method has failed') : true;
     }
-    public function getType(): string { $this->__reset(); return __cal(8, $this->__h); }
-    public function getLocale(int $type): string|false { return $this->__getLocale('IntlCalendar::getLocale', $type); }
+    public function getType(): string { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } $this->__reset(); return __cal(8, $this->__h); }
+    public function getLocale(int $type): string|false { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } return $this->__getLocale('IntlCalendar::getLocale', $type); }
     public function __getLocale($fn, $type) {
         if ($type !== 0 && $type !== 1) {
             throw new ValueError($fn . '(): Argument #' . self::__n($fn, 1) . ' ($type) must be either Locale::ACTUAL_LOCALE or Locale::VALID_LOCALE');
@@ -2490,23 +2498,23 @@ class IntlCalendar {
         return $r === false ? $this->__fail($fn, 'Call to ICU method has failed') : $r;
     }
     public function __attr($a) { $this->__reset(); return __cal(4, $this->__h, $a); }
-    public function isLenient(): bool { return $this->__attr(0) !== 0; }
-    public function setLenient(bool $lenient): true { $this->__reset(); __cal(5, $this->__h, 0, $lenient ? 1 : 0); return true; }
-    public function getFirstDayOfWeek(): int|false { return $this->__attr(1); }
-    public function setFirstDayOfWeek(int $dayOfWeek): true { return $this->__setFirstDayOfWeek('IntlCalendar::setFirstDayOfWeek', $dayOfWeek); }
+    public function isLenient(): bool { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } return $this->__attr(0) !== 0; }
+    public function setLenient(bool $lenient): true { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } $this->__reset(); __cal(5, $this->__h, 0, $lenient ? 1 : 0); return true; }
+    public function getFirstDayOfWeek(): int|false { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } return $this->__attr(1); }
+    public function setFirstDayOfWeek(int $dayOfWeek): true { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } return $this->__setFirstDayOfWeek('IntlCalendar::setFirstDayOfWeek', $dayOfWeek); }
     public function __setFirstDayOfWeek($fn, $d) { self::__dow($fn, $d); $this->__reset(); __cal(5, $this->__h, 1, $d); return true; }
-    public function getMinimalDaysInFirstWeek(): int|false { return $this->__attr(2); }
-    public function setMinimalDaysInFirstWeek(int $days): true { return $this->__setMinimalDays('IntlCalendar::setMinimalDaysInFirstWeek', $days); }
+    public function getMinimalDaysInFirstWeek(): int|false { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } return $this->__attr(2); }
+    public function setMinimalDaysInFirstWeek(int $days): true { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } return $this->__setMinimalDays('IntlCalendar::setMinimalDaysInFirstWeek', $days); }
     public function __setMinimalDays($fn, $d) {
         if ($d < 1 || $d > 7) {
             throw new ValueError($fn . '(): Argument #' . self::__n($fn, 1) . ' ($days) must be between 1 and 7');
         }
         $this->__reset(); __cal(5, $this->__h, 2, $d); return true;
     }
-    public function getRepeatedWallTimeOption(): int { return $this->__attr(3); }
-    public function getSkippedWallTimeOption(): int { return $this->__attr(4); }
-    public function setRepeatedWallTimeOption(int $option): true { return $this->__setWallTime('IntlCalendar::setRepeatedWallTimeOption', 3, $option); }
-    public function setSkippedWallTimeOption(int $option): true { return $this->__setWallTime('IntlCalendar::setSkippedWallTimeOption', 4, $option); }
+    public function getRepeatedWallTimeOption(): int { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } return $this->__attr(3); }
+    public function getSkippedWallTimeOption(): int { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } return $this->__attr(4); }
+    public function setRepeatedWallTimeOption(int $option): true { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } return $this->__setWallTime('IntlCalendar::setRepeatedWallTimeOption', 3, $option); }
+    public function setSkippedWallTimeOption(int $option): true { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } return $this->__setWallTime('IntlCalendar::setSkippedWallTimeOption', 4, $option); }
     public function __setWallTime($fn, $a, $o) {
         if ($a === 3 && $o !== 0 && $o !== 1) {
             throw new ValueError($fn . '(): Argument #' . self::__n($fn, 1) . ' ($option) must be either IntlCalendar::WALLTIME_FIRST or IntlCalendar::WALLTIME_LAST');
@@ -2521,8 +2529,8 @@ class IntlCalendar {
         $r = __cal(6, $this->__h, $op, $v, $ms);
         return $r === false ? $this->__fail($fn, $msg) : $r;
     }
-    public function inDaylightTime(): bool { return $this->__query('IntlCalendar::inDaylightTime', 0) === 1; }
-    public function isWeekend(?float $timestamp = null): bool { return $this->__isWeekend('IntlCalendar::isWeekend', $timestamp); }
+    public function inDaylightTime(): bool { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } return $this->__query('IntlCalendar::inDaylightTime', 0) === 1; }
+    public function isWeekend(?float $timestamp = null): bool { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } return $this->__isWeekend('IntlCalendar::isWeekend', $timestamp); }
     public function __isWeekend($fn, $ms) {
         if ($ms === null) {
             $ms = __cal(2, $this->__h);
@@ -2530,14 +2538,27 @@ class IntlCalendar {
         }
         return $this->__query($fn, 1, 0, $ms, 'Error calling ICU method') === 1;
     }
-    public function getDayOfWeekType(int $dayOfWeek): int|false { return $this->__dowQuery('IntlCalendar::getDayOfWeekType', 2, $dayOfWeek); }
-    public function getWeekendTransition(int $dayOfWeek): int|false { return $this->__dowQuery('IntlCalendar::getWeekendTransition', 3, $dayOfWeek); }
+    public function getDayOfWeekType(int $dayOfWeek): int|false { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } return $this->__dowQuery('IntlCalendar::getDayOfWeekType', 2, $dayOfWeek); }
+    public function getWeekendTransition(int $dayOfWeek): int|false { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } return $this->__dowQuery('IntlCalendar::getWeekendTransition', 3, $dayOfWeek); }
     public function __dowQuery($fn, $op, $d) { self::__dow($fn, $d); return $this->__query($fn, $op, $d); }
-    public function isEquivalentTo(IntlCalendar $other): bool { $this->__reset(); return __cal(7, $this->__h, $other->__h); }
-    public function equals(IntlCalendar $other): bool { return $this->__cmp('IntlCalendar::equals', $other, 0); }
-    public function before(IntlCalendar $other): bool { return $this->__cmp('IntlCalendar::before', $other, -1); }
-    public function after(IntlCalendar $other): bool { return $this->__cmp('IntlCalendar::after', $other, 1); }
+    public function isEquivalentTo(IntlCalendar $other): bool { return $this->__equiv('IntlCalendar::isEquivalentTo', $other); }
+    public function equals(IntlCalendar $other): bool { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } return $this->__cmp('IntlCalendar::equals', $other, 0); }
+    public function before(IntlCalendar $other): bool { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } return $this->__cmp('IntlCalendar::before', $other, -1); }
+    public function after(IntlCalendar $other): bool { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } return $this->__cmp('IntlCalendar::after', $other, 1); }
+    // calendar_methods.cpp: an unconstructed second operand ("Argument #2"
+    // has no name in the method form, `$other` in the intlcal_* one).
+    public static function __uninit($fn, $other) {
+        if ($other->__h === 0) { throw new Error($fn . '(): Argument #2' . (strpos($fn, '::') === false ? ' ($other)' : '') . ' is uninitialized'); }
+    }
+    public function __equiv($fn, $other) {
+        if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); }
+        self::__uninit($fn, $other);
+        $this->__reset();
+        return __cal(7, $this->__h, $other->__h);
+    }
     public function __cmp($fn, $other, $want) {
+        if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); }
+        self::__uninit($fn, $other);
         $this->__reset();
         $a = __cal(2, $this->__h);
         $b = $a === false ? false : __cal(2, $other->__h);
@@ -2545,7 +2566,7 @@ class IntlCalendar {
         if ($want === 0) { return $a == $b && __cal(7, $this->__h, $other->__h); }
         return $want < 0 ? $a < $b : $a > $b;
     }
-    public function toDateTime(): DateTime|false { return $this->__toDateTime('IntlCalendar::toDateTime'); }
+    public function toDateTime(): DateTime|false { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } return $this->__toDateTime('IntlCalendar::toDateTime'); }
     public function __toDateTime($fn) {
         $this->__reset();
         $ms = __cal(2, $this->__h);
@@ -2576,6 +2597,8 @@ class IntlGregorianCalendar extends IntlCalendar {
         $a = func_get_args();
         if (count($a) > 2 && $fn === 'IntlGregorianCalendar::__construct') {
             __deprecated_from_caller('Calling IntlGregorianCalendar::__construct() with more than 2 arguments is deprecated, use either IntlGregorianCalendar::createFromDate() or IntlGregorianCalendar::createFromDateTime() instead');
+        }
+        if ($this->__h !== 0) { throw new Error('IntlGregorianCalendar object is already constructed');
         }
         while ($a !== [] && end($a) === null) { array_pop($a); }
         $n = count($a);
@@ -2614,13 +2637,13 @@ class IntlGregorianCalendar extends IntlCalendar {
         __intl_err(0, '');
         return IntlCalendar::__wrap(self::__dated('IntlGregorianCalendar::createFromDateTime', [$year, $month, $dayOfMonth, $hour, $minute, $second]));
     }
-    public function setGregorianChange(float $timestamp): bool { return $this->__setGregorianChange('IntlGregorianCalendar::setGregorianChange', $timestamp); }
+    public function setGregorianChange(float $timestamp): bool { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } return $this->__setGregorianChange('IntlGregorianCalendar::setGregorianChange', $timestamp); }
     public function __setGregorianChange($fn, $ms) {
         $this->__reset();
         return __cal(13, $this->__h, $ms) === false ? $this->__fail($fn, 'Call to ICU method has failed') : true;
     }
-    public function getGregorianChange(): float { $this->__reset(); return __cal(12, $this->__h); }
-    public function isLeapYear(int $year): bool { $this->__reset(); return __cal(6, $this->__h, 4, $year, 0) === 1; }
+    public function getGregorianChange(): float { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } $this->__reset(); return __cal(12, $this->__h); }
+    public function isLeapYear(int $year): bool { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } $this->__reset(); return __cal(6, $this->__h, 4, $year, 0) === 1; }
 }
 
 function intlcal_create_instance($timezone = null, ?string $locale = null): ?IntlCalendar { return IntlCalendar::__create('intlcal_create_instance', $timezone, $locale); }
@@ -2662,7 +2685,7 @@ function intlcal_get_weekend_transition(IntlCalendar $calendar, int $dayOfWeek):
 function intlcal_in_daylight_time(IntlCalendar $calendar): bool { return $calendar->__query('intlcal_in_daylight_time', 0) === 1; }
 function intlcal_is_lenient(IntlCalendar $calendar): bool { return $calendar->isLenient(); }
 function intlcal_is_set(IntlCalendar $calendar, int $field): bool { return $calendar->__isSet('intlcal_is_set', $field); }
-function intlcal_is_equivalent_to(IntlCalendar $calendar, IntlCalendar $other): bool { return $calendar->isEquivalentTo($other); }
+function intlcal_is_equivalent_to(IntlCalendar $calendar, IntlCalendar $other): bool { return $calendar->__equiv('intlcal_is_equivalent_to', $other); }
 function intlcal_is_weekend(IntlCalendar $calendar, ?float $timestamp = null): bool { return $calendar->__isWeekend('intlcal_is_weekend', $timestamp); }
 function intlcal_set_first_day_of_week(IntlCalendar $calendar, int $dayOfWeek): true { return $calendar->__setFirstDayOfWeek('intlcal_set_first_day_of_week', $dayOfWeek); }
 function intlcal_set_lenient(IntlCalendar $calendar, bool $lenient): true { return $calendar->setLenient($lenient); }
@@ -2693,6 +2716,7 @@ class ResourceBundle implements IteratorAggregate, Countable {
         $fn = self::$__quiet ?? 'ResourceBundle::__construct';
         $quiet = self::$__quiet !== null;
         self::$__quiet = null;
+        if ($this->__h !== 0) { throw new Error('ResourceBundle object is already constructed'); }
         // A nested table/array adopting its handle (resourcebundle_extract_value).
         if (is_int($fn)) { $this->__h = $fn; return; }
         __intl_err(0, '');
@@ -2767,12 +2791,12 @@ class ResourceBundle implements IteratorAggregate, Countable {
         $fn = isset($f['function']) ? (isset($f['class']) ? $f['class'] . '::' : '') . $f['function'] : 'main';
         return $this->__fetch($fn, $offset, true);
     }
-    public function get(string|int $index, bool $fallback = true): mixed { return $this->__getAt('ResourceBundle::get', $index, $fallback, 1); }
+    public function get(string|int $index, bool $fallback = true): mixed { if ($this->__h === 0) { throw new Error('Found unconstructed ResourceBundle'); } return $this->__getAt('ResourceBundle::get', $index, $fallback, 1); }
     public function __getAt($fn, $index, $fallback, $n) {
         if ($index === '') { throw new ValueError($fn . '(): Argument #' . $n . ' ($index) must not be empty'); }
         return $this->__fetch($fn, $index, $fallback);
     }
-    public function count(): int { return __rb(1, $this->__h); }
+    public function count(): int { if ($this->__h === 0) { throw new Error('Found unconstructed ResourceBundle'); } return __rb(1, $this->__h); }
     public static function getLocales(string $bundle): array|false { return self::__locales('ResourceBundle::getLocales', $bundle); }
     public static function __locales($fn, $bundle) {
         __intl_err(0, '');
@@ -2780,7 +2804,7 @@ class ResourceBundle implements IteratorAggregate, Countable {
         if ($r === false) { __intl_err(__intl_status(), $fn . '(): Cannot fetch locales list'); }
         return $r;
     }
-    public function getIterator(): Iterator { return InternalIterator::__makeRb($this); }
+    public function getIterator(): Iterator { if ($this->__h === 0) { throw new Error('Found unconstructed ResourceBundle'); } return InternalIterator::__makeRb($this); }
     // One step of the bundle iterator: [key, value] or null past the end.
     public function __iterAt($i) {
         $r = __rb(3, $this->__h, $i, $this->__ec);
@@ -2871,7 +2895,7 @@ class IntlDatePatternGenerator {
         }
     }
     public function __destruct() { if ($this->__h !== 0) { __intl_free($this->__h); } }
-    public function __clone() {
+    public function __clone() { if ($this->__h === 0) { throw new Error('Cannot clone uninitialized IntlDatePatternGenerator'); }
         $h = __intl_clone($this->__h);
         $this->__h = $h;
         if ($h === 0) { throw new Error('Cannot clone object of class IntlDatePatternGenerator'); }
@@ -2881,7 +2905,7 @@ class IntlDatePatternGenerator {
         $g = new IntlDatePatternGenerator($locale);
         return $g->__h === 0 ? null : $g;
     }
-    public function getBestPattern(string $skeleton): string|false {
+    public function getBestPattern(string $skeleton): string|false { if ($this->__h === 0) { throw new Error('Found unconstructed IntlDatePatternGenerator'); }
         __intl_err(0, '');
         if (!mb_check_encoding($skeleton, 'UTF-8')) {
             __intl_err(U_INVALID_CHAR_FOUND, 'IntlDatePatternGenerator::getBestPattern(): Skeleton is not a valid UTF-8 string');
