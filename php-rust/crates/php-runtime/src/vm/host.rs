@@ -3052,7 +3052,7 @@ impl<'m> super::Vm<'m> {
                     continue; // a more-derived class already defined this name
                 }
                 seen.push(lname);
-                if visible_from(&self.classes, cur, m.visibility, cc) {
+                if visible_from(&self.classes, cur, m.visibility, cc) && !self.hides_method(cc, &m.name) {
                     let _ = arr.append(Zval::Str(PhpStr::new(m.name.to_vec())));
                 }
             }
@@ -3255,8 +3255,8 @@ impl<'m> super::Vm<'m> {
         // Abstract/interface-declared methods exist in Zend's function table
         // even without a body — the reflect walk covers them.
         Ok(Zval::Bool(
-            resolve_method_runtime(&self.classes, cid, m.as_bytes()).is_some()
-                || self.find_method_reflect(cid, m.as_bytes()).is_some(),
+            (resolve_method_runtime(&self.classes, cid, m.as_bytes()).is_some() || self.find_method_reflect(cid, m.as_bytes()).is_some())
+                && self.method_visible(cid, m.as_bytes()),
         ))
     }
     /// `property_exists($object_or_class, $property)` (Session B4): whether the class
