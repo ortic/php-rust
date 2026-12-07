@@ -2058,6 +2058,14 @@ class IntlBreakIterator implements IteratorAggregate {
     public function next(?int $offset = null): int {
         $this->__reset();
         if ($offset === null) { return $this->__next1(); }
+        if ($this instanceof IntlCodePointBreakIterator) {
+            // CodePointBreakIterator::next(n): utext_moveIndex32, then the code
+            // point AT the new index; a move past either end parks there, DONE.
+            $j = $this->__i + $offset; $max = count($this->__b) - 1;
+            if ($j < 0 || $j > $max) { $this->__i = $j < 0 ? 0 : $max; $this->__last = -1; return self::DONE; }
+            $this->__i = $j; $this->__last = $this->__cp[$j] ?? -1;
+            return $this->__b[$j];
+        }
         $r = $this->__b[$this->__i];
         for (; $offset > 0; $offset--) { $r = $this->__next1(); }
         for (; $offset < 0; $offset++) { $r = $this->__prev1(); }

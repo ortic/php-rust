@@ -217,3 +217,14 @@ try { $c->set(2020, 1, 5, null); } catch (Error $e) { echo $e->getMessage(), "\n
          IntlCalendar::set() has no variant with exactly 4 parameters\n"
     );
 }
+
+#[test]
+fn codepoint_iterator_next_n() {
+    // CodePointBreakIterator::next(n) moves n code points at once; the last
+    // code point is the one AT the new index; overshooting parks, DONE / -1.
+    let out = run(r#"
+$i = IntlBreakIterator::createCodePointInstance(); $i->setText("a 👍b é");
+foreach ([[1],[2],[0],[-1],[9],[-9],[1]] as $a) { echo json_encode([$i->next(...$a), $i->current(), $i->getLastCodePoint()]), " "; } echo "\n";
+"#);
+    assert_eq!(out, "[1,1,32] [6,6,98] [6,6,98] [2,2,128077] [-1,10,-1] [-1,0,-1] [1,1,32] \n");
+}
