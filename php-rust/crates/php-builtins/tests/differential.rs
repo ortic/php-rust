@@ -157,6 +157,11 @@ try { new ReflectionMethod('Zz'); } catch (Exception $e) { echo $e->getMessage()
     // PCRE keeps the empty match where a non-empty one ended (Rust iterators skip it)
     r#"echo preg_replace('/a*/', '-', 'baac'), ' ', json_encode(preg_split('/a*/', 'baac')), ' ', preg_replace_callback('/a*/', fn($m) => "[$m[0]]", 'baac'), ' ', preg_replace('/\d*/', '#', 'x12y', 2), "\n";
 preg_match_all('/a*/', 'baac', $m, PREG_OFFSET_CAPTURE); echo json_encode($m), ' ', preg_match_all('/\n|(?:a*+)++/', "\r\naab"), ' ', preg_match_all('/^a*/m', "aa\nb"), "\n";"#,
+    // an undefined constant of a known class is a run-time error, so a guarded read compiles
+    r#"class K { const A = 1; } enum E: string { case A = 'a'; const C = self::A; }
+function f($x) { return defined('ArrayObject::NONE') && \ArrayObject::NONE == $x ? 'n' : (defined('K::B') ? K::B : 'ok'); }
+function h() { return K::NOPE; } echo f(1), ' ', json_encode([E::A->value, E::C->name]), "\n";
+try { h(); } catch (Error $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; }"#,
 ];
 
 fn oracle_path() -> Option<String> {

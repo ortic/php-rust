@@ -2363,11 +2363,11 @@ impl<'a> super::FnCompiler<'a> {
                     Some(case) => {
                         self.emit(Op::EnumCase { class: cid, case });
                     }
+                    // Unknown here: a run-time lookup ("Undefined constant"), so guarded
+                    // reads like `defined('C::X') && C::X` still compile.
                     None => {
-                        return Err(CompileError::Unsupported(format!(
-                            "class constant `{}` (undefined here, or an enum case)",
-                            String::from_utf8_lossy(name)
-                        )))
+                        self.push_class_value(class)?;
+                        self.emit(Op::ClassConstFromValue { name: name.into() });
                     }
                 },
             },
