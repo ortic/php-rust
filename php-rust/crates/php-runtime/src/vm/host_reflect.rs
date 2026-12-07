@@ -766,18 +766,11 @@ impl<'m> super::Vm<'m> {
         while let Some(c) = cur {
             for (i, sp) in self.classes[c].static_props.iter().enumerate() {
                 let name = sp.name.to_vec();
-                if out.get(&Key::from_bytes(&name)).is_some() {
+                // An ancestor's private static is not part of this class.
+                if out.get(&Key::from_bytes(&name)).is_some() || (c != cid && matches!(sp.visibility, crate::hir::Visibility::Private)) {
                     continue;
                 }
-                let cell_key = (c, name.clone());
-                let v = if let Some(cell) = self.static_props.get(&cell_key) {
-                    cell.borrow().deref_clone()
-                } else {
-                    match &self.classes[c].static_props[i].init {
-                        StaticInit::Const(k) => k.to_zval(),
-                        StaticInit::Thunk(_) => Zval::Null,
-                    }
-                };
+                let v = self.static_prop_value(c, i)?;
                 out.insert(Key::from_bytes(&name), v);
             }
             cur = self.classes[c].parent;
@@ -992,17 +985,36 @@ impl<'m> super::Vm<'m> {
         let Some((decl, idx)) = find_static_prop(&self.classes, cid, &prop) else {
             return Ok(Zval::Null);
         };
-        let key = (decl, prop);
+        self.static_prop_value(decl, idx)
+    }
+    /// The value of static property `idx` of class `decl`, initializing its
+    /// cell first (a non-constant default runs its thunk to completion here,
+    /// as the first `C::$p` access would).
+    pub(super) fn static_prop_value(&mut self, decl: usize, idx: usize) -> Result<Zval, PhpError> {
+        let decl_cc = self.classes[decl];
+        let entry = &decl_cc.static_props[idx];
+        let key = (decl, entry.name.to_vec());
         if let Some(cell) = self.static_props.get(&key) {
             return Ok(cell.borrow().deref_clone());
         }
-        match &self.classes[decl].static_props[idx].init {
+        match &entry.init {
             StaticInit::Const(c) => {
                 let v = c.to_zval();
                 self.static_props.insert(key, php_types::zcell(v.clone()));
                 Ok(v)
             }
-            StaticInit::Thunk(_) => Ok(Zval::Null),
+            StaticInit::Thunk(func) => {
+                let cell = php_types::zcell(Zval::Null);
+                self.static_props.insert(key, Rc::clone(&cell));
+                let mut frame = Frame::new(func, self.class_mod(decl));
+                frame.class = Some(decl);
+                frame.static_class = Some(decl);
+                let base = self.frames.len();
+                self.frames.push(frame);
+                let v = self.drive_to_return(base)?.deref_clone();
+                *cell.borrow_mut() = v.clone();
+                Ok(v)
+            }
         }
     }
     /// `__reflect_static_prop_set($class, $prop, $value)`: write a static
@@ -1088,21 +1100,15 @@ impl<'m> super::Vm<'m> {
                 .static_props
                 .iter()
                 .enumerate()
+                // An ancestor's private static is not part of this class.
+                .filter(|(_, sp)| ci == cid || !matches!(sp.visibility, crate::hir::Visibility::Private))
                 .map(|(idx, sp)| (idx, sp.name.as_ref().to_vec()))
                 .collect();
             for (idx, name) in props {
                 if !seen.insert(name.clone()) {
                     continue;
                 }
-                let key = (ci, name.clone());
-                let val = if let Some(cell) = self.static_props.get(&key) {
-                    cell.borrow().deref_clone()
-                } else {
-                    match &self.classes[ci].static_props[idx].init {
-                        StaticInit::Const(cst) => cst.to_zval(),
-                        StaticInit::Thunk(_) => Zval::Null,
-                    }
-                };
+                let val = self.static_prop_value(ci, idx)?;
                 out.insert(Key::from_bytes(&name), val);
             }
         }

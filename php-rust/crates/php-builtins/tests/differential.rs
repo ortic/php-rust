@@ -162,6 +162,10 @@ preg_match_all('/a*/', 'baac', $m, PREG_OFFSET_CAPTURE); echo json_encode($m), '
 function f($x) { return defined('ArrayObject::NONE') && \ArrayObject::NONE == $x ? 'n' : (defined('K::B') ? K::B : 'ok'); }
 function h() { return K::NOPE; } echo f(1), ' ', json_encode([E::A->value, E::C->name]), "\n";
 try { h(); } catch (Error $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; }"#,
+    // Reflection reads of static properties run a pending (array) default first; parent privates are not listed
+    r#"class A { private static $s = [1 => ['x']]; protected static $t = 't'; public static $o = [A::class => 1]; } class B extends A { public static $b = [2, 3]; }
+echo json_encode((new ReflectionProperty('A', 's'))->getValue()), ' ', json_encode((new ReflectionClass('B'))->getStaticProperties()), ' ', json_encode((new ReflectionClass('B'))->getStaticPropertyValue('b')), "\n";
+$r = new ReflectionProperty('A', 's'); $r->setValue(null, [2]); echo json_encode($r->getValue()), "\n";"#,
 ];
 
 fn oracle_path() -> Option<String> {
