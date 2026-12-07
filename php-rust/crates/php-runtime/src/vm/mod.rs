@@ -80,7 +80,7 @@ mod coroutines;
 mod dom;
 pub mod cli_stream;
 mod exceptions;
-mod arg_slot; mod lazy_access; mod proc_env; mod class_fp; mod field_plain; mod gc_probe; mod hint_memo; mod hot; mod ic_scoped; mod seed_index; mod aa_through;
+mod arg_slot; mod global_slots; mod lazy_access; mod proc_env; mod class_fp; mod field_plain; mod gc_probe; mod hint_memo; mod hot; mod ic_scoped; mod seed_index; mod aa_through;
 mod preg_args; mod openssl_out; mod highlight; mod unset_dyn; mod deprecated_attr; mod ext_table; mod intl_zpp; mod hidden_methods;
 mod null_arg; // S-194 C4, N2, P1, T1, B2, C3b
 pub(crate) mod builtin_fast;
@@ -9332,47 +9332,6 @@ impl<'m> Vm<'m> {
 
 
 
-    /// Resolve (or create) the bottom-frame slot for global `$name` at run
-    /// time — the `$GLOBALS[$name] = v` dynamic write path. A created slot
-    /// joins the cross-unit registry, so later units' `$GLOBALS['name']` and
-    /// `global $name` lower onto the same cell.
-    fn global_slot_by_name(&mut self, name: &[u8]) -> usize {
-        if let Some(i) = self.seed_globals.iter().position(|n| n.as_ref() == name) {
-            return i;
-        }
-        // A main-only run has an empty registry: seed it from the main func's
-        // own slot names first so indices line up.
-        if self.seed_globals.is_empty() {
-            self.seed_globals =
-                self.frames[0].func.slot_names.iter().map(|n| n.clone()).collect();
-            if let Some(i) = self.seed_globals.iter().position(|n| n.as_ref() == name) {
-                return i;
-            }
-            self.reserve_main_hidden_slots();
-        }
-        let i = self.seed_globals.len();
-        self.seed_globals.push(name.to_vec().into_boxed_slice());
-        if let Some(f) = self.frames.first_mut() {
-            if f.slots.len() < self.seed_globals.len() {
-                f.slots.resize_with(self.seed_globals.len(), || Zval::Undef);
-            }
-        }
-        i
-    }
-
-    /// The main func's hidden slots (switch subjects, compound-assignment
-    /// temps…) sit right after its named slots, so a global minted later
-    /// (`$argv`/`$argc`, `$GLOBALS['new']`, an include's new top-level name)
-    /// must not take their index: pad the registry over them with nameless
-    /// entries (`LoadGlobals` already skips empty names).
-    fn reserve_main_hidden_slots(&mut self) {
-        if let Some(f) = self.frames.first() {
-            let n = (f.func.n_slots + f.func.max_temps) as usize;
-            if self.seed_globals.len() < n {
-                self.seed_globals.resize_with(n, Box::default);
-            }
-        }
-    }
 
 
 
