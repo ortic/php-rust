@@ -1503,7 +1503,7 @@ fn null_args_parse_errors_internal_locations() {
     let out = run(r#"
 set_error_handler(function ($n, $s, $f, $l) { echo "E$n: $s @$l\n"; return true; });
 var_dump(locale_get_primary_language(null), grapheme_strlen(null), (new NumberFormatter('en', NumberFormatter::DECIMAL))->format(null));
-try { new MessageFormatter(); } catch (ArgumentCountError $e) { echo $e->getMessage(), ' @', $e->getLine(), ' ', basename($e->getFile()), "\n"; }
+try { new MessageFormatter(); } catch (ArgumentCountError $e) { echo $e->getMessage(), ' @', $e->getLine(), ' ', $e->getFile() === __FILE__ ? 'caller' : 'other', "\n"; }
 var_dump(MessageFormatter::formatMessage('en', 'some {wrong.format}', []), intl_get_error_message());
 var_dump(MessageFormatter::parseMessage('en', '{0,whatever}', 'x'), intl_get_error_message());
 var_dump(Transliterator::createFromRules('ffff'), intl_get_error_message());
@@ -1514,7 +1514,7 @@ E8192: NumberFormatter::format(): Passing null to parameter #1 ($num) of type in
 string(2) "en"
 int(0)
 string(1) "0"
-MessageFormatter::__construct() expects exactly 2 arguments, 0 given @4 nl_t.php
+MessageFormatter::__construct() expects exactly 2 arguments, 0 given @4 caller
 bool(false)
 string(151) "MessageFormatter::formatMessage(): pattern syntax error (parse error at offset 6, after "some {", before or at "wrong.format}"): U_PATTERN_SYNTAX_ERROR"
 bool(false)
