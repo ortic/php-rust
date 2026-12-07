@@ -1603,3 +1603,42 @@ ValueError: IntlGregorianCalendar::__construct(): Argument #2 ($localeOrMonth) m
 Error: IntlGregorianCalendar object is already constructed
 "#);
 }
+
+#[test]
+fn timezone_calendar_argument_types() {
+    let out = run(r#"
+class X extends IntlTimeZone { function __construct() {} }
+$df = new IntlDateFormatter('en_US', 0, 0, 'UTC');
+$c = IntlCalendar::createInstance('UTC');
+$t = [
+    fn() => $df->setTimeZone([]),
+    fn() => datefmt_set_timezone($df, []),
+    fn() => new IntlDateFormatter(NULL, 0, 0, NULL, new stdClass),
+    fn() => $df->setCalendar('x'),
+    fn() => $c->setTimeZone([]),
+    fn() => intlcal_set_time_zone($c, []),
+    fn() => IntlCalendar::createInstance([]),
+    fn() => intlcal_create_instance(new X, NULL),
+    fn() => IntlTimeZone::createEnumeration([]),
+    fn() => IntlTimeZone::createEnumeration(new stdClass),
+    fn() => IntlTimeZone::createTimeZoneIDEnumeration(IntlTimeZone::TYPE_ANY, '', PHP_INT_MAX),
+    fn() => new IntlGregorianCalendar([]),
+];
+foreach ($t as $f) {
+    try { $f(); echo "ok\n"; } catch (Throwable $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; }
+}
+"#);
+    assert_eq!(out, r#"TypeError: IntlDateFormatter::setTimeZone(): Argument #1 ($timezone) must be of type object|string|null, array given
+TypeError: datefmt_set_timezone(): Argument #2 ($timezone) must be of type object|string|null, array given
+TypeError: IntlDateFormatter::__construct(): Argument #5 ($calendar) must be of type IntlCalendar|int|null, stdClass given
+TypeError: IntlDateFormatter::setCalendar(): Argument #1 ($calendar) must be of type IntlCalendar|int|null, string given
+TypeError: IntlCalendar::setTimeZone(): Argument #1 ($timezone) must be of type object|string|null, array given
+TypeError: intlcal_set_time_zone(): Argument #2 ($timezone) must be of type object|string|null, array given
+TypeError: IntlCalendar::createInstance(): Argument #1 ($timezone) must be of type object|string|null, array given
+IntlException: intlcal_create_instance(): passed IntlTimeZone is not properly constructed
+TypeError: IntlTimeZone::createEnumeration(): Argument #1 ($countryOrRawOffset) must be of type string|int|null, array given
+TypeError: IntlTimeZone::createEnumeration(): Argument #1 ($countryOrRawOffset) must be of type string|int|null, stdClass given
+ValueError: IntlTimeZone::createTimeZoneIDEnumeration(): Argument #3 ($rawOffset) must be between -2147483648 and 2147483647
+TypeError: IntlGregorianCalendar::__construct(): Argument #1 ($timezoneOrYear) must be of type object|string|null, array given
+"#);
+}
