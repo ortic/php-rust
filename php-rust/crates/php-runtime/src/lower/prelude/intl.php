@@ -2645,6 +2645,12 @@ class IntlCalendar {
         }
         $names = ['year', 'month', 'dayOfMonth', 'hour', 'minute', 'second'];
         foreach ($a as $i => $v) {
+            // The optional ints are plain `int` in php's arginfo: null is
+            // coerced with the usual deprecation (after set()'s own notice).
+            if ($v === null && $i >= 2) {
+                __deprecated_from_caller($fn . '(): Passing null to parameter #' . self::__n($fn, $i + 1) . ' ($' . $names[$i] . ') of type int is deprecated');
+                $a[$i] = $v = 0;
+            }
             if ($v !== null) { self::__int32($fn, $v, self::__n($fn, $i + 1), $names[$i]); }
         }
         if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); }

@@ -195,3 +195,25 @@ foreach (['IntlBreakIterator', 'IntlCalendar', 'IntlTimeZone', 'Transliterator']
          Transliterator __construct true false 1\n"
     );
 }
+
+#[test]
+fn intlcal_set_null_optional_ints() {
+    // php's arginfo types the optional set() ints as plain `int`: null is
+    // coerced to 0 with the deprecation, raised after set()'s own notice.
+    let out = run(r#"
+set_error_handler(function ($n, $m) { echo "E$n $m\n"; return true; });
+$c = new IntlGregorianCalendar(); var_dump($c->set(2020, 1, null), $c->get(5), intlcal_set($c, 2020, 1, 5, null, 3));
+try { $c->set(2020, 1, 5, null); } catch (Error $e) { echo $e->getMessage(), "\n"; }
+"#);
+    assert_eq!(
+        out,
+        "E8192 Calling IntlCalendar::set() with more than 2 arguments is deprecated, use either IntlCalendar::setDate() or IntlCalendar::setDateTime() instead\n\
+         E8192 IntlCalendar::set(): Passing null to parameter #3 ($dayOfMonth) of type int is deprecated\n\
+         E8192 Function intlcal_set() is deprecated since 8.4, use IntlCalendar::set(), IntlCalendar::setDate(), or IntlCalendar::setDateTime() instead\n\
+         E8192 intlcal_set(): Passing null to parameter #5 ($hour) of type int is deprecated\n\
+         bool(true)\nint(31)\nbool(true)\n\
+         E8192 Calling IntlCalendar::set() with more than 2 arguments is deprecated, use either IntlCalendar::setDate() or IntlCalendar::setDateTime() instead\n\
+         E8192 IntlCalendar::set(): Passing null to parameter #4 ($hour) of type int is deprecated\n\
+         IntlCalendar::set() has no variant with exactly 4 parameters\n"
+    );
+}
