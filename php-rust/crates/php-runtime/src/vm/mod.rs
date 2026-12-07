@@ -5842,7 +5842,7 @@ impl<'m> Vm<'m> {
             // real stderr on CLI (immediately, outside the ob stack).
             let de_stderr = self.ini.display_errors_stderr();
             let to_stderr = de_stderr && !self.web;
-            if !de_stderr && !self.ini.get_bool(b"display_errors") {
+            if !de_stderr && !self.ini.display_errors_on() {
                 return Ok(());
             }
             // error_prepend_string/error_append_string wrap every displayed
@@ -14061,6 +14061,13 @@ impl<'m> Vm<'m> {
                 SilentOut::Verdict(b) => return Ok(DimIsLeaf::Verdict(b)),
                 SilentOut::Object(obj, at) => {
                     if !self.object_implements(&obj, b"arrayaccess") {
+                        // ext/intl's ResourceBundle has no has_dimension: Zend's
+                        // zend_bad_array_access.
+                        if let Some(o) = deref_object(&obj) {
+                            if o.borrow().class_name.as_bytes().eq_ignore_ascii_case(b"resourcebundle") {
+                                return Err(PhpError::Error("Cannot use object of type ResourceBundle as array".into()));
+                            }
+                        }
                         return Ok(DimIsLeaf::Missing);
                     }
                     if at + 1 == keys.len() {

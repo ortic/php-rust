@@ -300,6 +300,11 @@ impl IniTable {
     pub(super) fn display_errors_stderr(&self) -> bool {
         self.get(b"display_errors").is_some_and(|v| v.eq_ignore_ascii_case(b"stderr"))
     }
+    /// php_get_display_errors_mode: "stdout" (like "stderr") is a named
+    /// mode, not a boolean, and means On.
+    pub(super) fn display_errors_on(&self) -> bool {
+        self.get_bool(b"display_errors") || self.get(b"display_errors").is_some_and(|v| v.eq_ignore_ascii_case(b"stdout"))
+    }
 }
 
 /// Bool-typed (OnUpdateBool) directives store their value NORMALIZED to

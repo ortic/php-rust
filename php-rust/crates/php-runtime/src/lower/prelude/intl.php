@@ -780,15 +780,22 @@ class IntlDateFormatter {
         $msg = null;
         if (!self::__styleOk($dateType)) { $msg = 'invalid date format style'; }
         elseif (!self::__styleOk($timeType)) { $msg = 'invalid time format style'; }
-        elseif ($calendar !== null && $calendar !== self::GREGORIAN && $calendar !== self::TRADITIONAL) { $msg = self::__calMsg(); }
+        elseif ($calendar !== null && $calendar !== self::GREGORIAN && $calendar !== self::TRADITIONAL
+                && !($calendar instanceof IntlCalendar)) { $msg = self::__calMsg(); }
         if ($msg !== null) {
             __intl_err(U_ILLEGAL_ARGUMENT_ERROR, $fn . '(): ' . $msg);
             if (!$quiet) { throw new IntlException($fn . '(): ' . $msg); }
             return;
         }
-        $tz = self::__tz($fn, $timezone);
-        $this->__cal = $calendar ?? self::GREGORIAN;
+        // An IntlCalendar brings its own zone unless one is given.
+        $calObj = $calendar instanceof IntlCalendar ? $calendar : null;
+        $tz = ($timezone === null && $calObj !== null) ? __cal(10, $calObj->__hid()) : self::__tz($fn, $timezone);
+        $this->__cal = $calObj !== null ? false : ($calendar ?? self::GREGORIAN);
         $this->__h = __datefmt_open($locale, $dateType, $timeType, $tz, $pattern, $this->__cal === self::GREGORIAN);
+        if ($this->__h !== 0 && $calObj !== null) {
+            __datefmt_cal(1, $this->__h, $calObj->__hid());
+            if ($timezone !== null) { __datefmt_set($this->__h, 2, $tz); }
+        }
         if ($this->__h === 0) {
             $st = __intl_status();
             $m = ($st === U_INVALID_CHAR_FOUND) ? 'error converting pattern to UTF-16' : 'date formatter creation failed';
@@ -825,6 +832,7 @@ class IntlDateFormatter {
     // DateTimeZone by name, offsets as ICU's "GMT+hh:mm"; unknown → throws.
     public static function __tz($fn, $tz) {
         if ($tz === null) { $id = date_default_timezone_get(); }
+        elseif ($tz instanceof IntlTimeZone) { return $tz->getID(); }
         elseif ($tz instanceof DateTimeZone) {
             $id = $tz->getName();
             if ($id !== '' && ($id[0] === '+' || $id[0] === '-')) { $id = 'GMT' . $id; }
@@ -847,6 +855,10 @@ class IntlDateFormatter {
         if (is_string($v)) {
             if (is_numeric($v)) { return ($v + 0) * 1000.0; }
             return $this->__fail($fn, "string '" . $v . "' is not numeric, which would be required for it to be a valid date", U_ILLEGAL_ARGUMENT_ERROR);
+        }
+        if ($v instanceof IntlCalendar) {
+            $r = __cal(2, $v->__hid());
+            return $r === false ? $this->__fail($fn, 'error retrieving the time from the IntlCalendar', U_ILLEGAL_ARGUMENT_ERROR) : $r;
         }
         if ($v instanceof DateTimeInterface) { return $v->getTimestamp() * 1000.0 + ((int)$v->format('u')) / 1000; }
         if (is_object($v)) {
@@ -874,7 +886,7 @@ class IntlDateFormatter {
     // Unlike the methods, formatObject never clears the global error: a
     // success leaves the previous one in place.
     public static function __formatObject($fn, $datetime, $format, $locale) {
-        if (!($datetime instanceof DateTimeInterface)) {
+        if (!($datetime instanceof DateTimeInterface) && !($datetime instanceof IntlCalendar)) {
             throw new TypeError($fn . '(): Argument #1 ($datetime) must be of type object, ' . get_debug_type($datetime) . ' given');
         }
         $date = $time = self::MEDIUM; $pattern = null; $bad = null;
@@ -895,7 +907,9 @@ class IntlDateFormatter {
             return false;
         }
         [$ec, $em] = __intl_err_get();
-        $f = self::__create($fn, $locale, $date, $time, $datetime->getTimezone(), self::GREGORIAN, $pattern);
+        $f = $datetime instanceof IntlCalendar
+            ? self::__create($fn, $locale, $date, $time, null, $datetime, $pattern)
+            : self::__create($fn, $locale, $date, $time, $datetime->getTimezone(), self::GREGORIAN, $pattern);
         if ($f === null) { return false; }
         $r = $f->__format($fn, $datetime);
         if ($r !== false) { __intl_err($ec, $em); }
@@ -919,6 +933,11 @@ class IntlDateFormatter {
     public function __setCalendar($fn, $calendar) {
         $this->__reset();
         $calendar ??= self::GREGORIAN;
+        if ($calendar instanceof IntlCalendar) {
+            if (__datefmt_cal(1, $this->__h, $calendar->__hid()) === false) { return $this->__fail($fn, 'Error setting calendar'); }
+            $this->__cal = false;
+            return true;
+        }
         if ($calendar !== self::GREGORIAN && $calendar !== self::TRADITIONAL) {
             return $this->__fail($fn, self::__calMsg(), U_ILLEGAL_ARGUMENT_ERROR);
         }
@@ -929,6 +948,33 @@ class IntlDateFormatter {
         return true;
     }
     public function getTimeZoneId(): string|false { $this->__reset(); return __datefmt_get($this->__h, 2); }
+    public function getTimeZone(): IntlTimeZone|false {
+        $this->__reset();
+        $id = __datefmt_get($this->__h, 2);
+        return $id === false ? $this->__fail('IntlDateFormatter::getTimeZone', 'Unable to get time zone') : IntlTimeZone::__wrap($id);
+    }
+    public function getCalendarObject(): IntlCalendar|false|null {
+        $this->__reset();
+        $h = __datefmt_cal(0, $this->__h);
+        return $h === 0 ? $this->__fail('IntlDateFormatter::getCalendarObject', 'Unable to clone the calendar') : IntlCalendar::__wrap($h);
+    }
+    public function parseToCalendar(string $string, &$offset = null): int|float|false {
+        return $this->__parseCal('IntlDateFormatter::parseToCalendar', 2, $string, $offset, func_num_args() > 1);
+    }
+    public function localtime(string $string, &$offset = null): array|false {
+        return $this->__parseCal('IntlDateFormatter::localtime', 3, $string, $offset, func_num_args() > 1);
+    }
+    // Both parse into the formatter's own calendar (fields the text lacks
+    // keep their previous values, as in ext/intl).
+    public function __parseCal($fn, $op, $string, &$offset, $hasOffset) {
+        $this->__reset();
+        $r = __datefmt_cal($op, $this->__h, $string, $hasOffset ? (int)$offset : 0);
+        if ($hasOffset) { $offset = __intl_pos(); }
+        if ($r === false) { return $this->__fail($fn, $op === 2 ? 'Calendar parsing failed' : 'Date parsing failed'); }
+        if ($op === 3) { return $r; }
+        $r /= 1000;
+        return ($r > PHP_INT_MAX || $r < PHP_INT_MIN) ? $r : (int)$r;
+    }
     public function setTimeZone($timezone): bool { return $this->__setTimeZone('IntlDateFormatter::setTimeZone', $timezone); }
     public function __setTimeZone($fn, $timezone) {
         $this->__reset();
@@ -976,6 +1022,11 @@ function datefmt_get_timetype(IntlDateFormatter $formatter): int|false { return 
 function datefmt_get_calendar(IntlDateFormatter $formatter): int|false { return $formatter->getCalendar(); }
 function datefmt_set_calendar(IntlDateFormatter $formatter, $calendar): bool { return $formatter->__setCalendar('datefmt_set_calendar', $calendar); }
 function datefmt_get_timezone_id(IntlDateFormatter $formatter): string|false { return $formatter->getTimeZoneId(); }
+function datefmt_get_timezone(IntlDateFormatter $formatter): IntlTimeZone|false { return $formatter->getTimeZone(); }
+function datefmt_get_calendar_object(IntlDateFormatter $formatter): IntlCalendar|false|null { return $formatter->getCalendarObject(); }
+function datefmt_localtime(IntlDateFormatter $formatter, string $string, &$offset = null): array|false {
+    return $formatter->__parseCal('datefmt_localtime', 3, $string, $offset, func_num_args() > 2);
+}
 function datefmt_set_timezone(IntlDateFormatter $formatter, $timezone): bool { return $formatter->__setTimeZone('datefmt_set_timezone', $timezone); }
 function datefmt_get_pattern(IntlDateFormatter $formatter): string|false { return $formatter->getPattern(); }
 function datefmt_set_pattern(IntlDateFormatter $formatter, string $pattern): bool { return $formatter->__setPattern('datefmt_set_pattern', $pattern); }
@@ -1665,12 +1716,24 @@ final class InternalIterator implements Iterator {
     private $__k = 0;
     private $__cur = -1;
     private function __construct() {}
+    // A ResourceBundle walk: [key, value] of the current index, null at the end.
+    private $__rb = null;
+    private $__kv = null;
     public static function __make($bi) { $it = new InternalIterator(); $it->__bi = $bi; return $it; }
-    public function current(): mixed { return $this->__cur; }
-    public function key(): mixed { return $this->__k; }
-    public function next(): void { $this->__cur = $this->__bi->next(); $this->__k++; }
-    public function valid(): bool { return $this->__cur !== IntlBreakIterator::DONE; }
-    public function rewind(): void { $this->__cur = $this->__bi->first(); $this->__k = 0; }
+    public static function __makeRb($rb) { $it = new InternalIterator(); $it->__rb = $rb; return $it; }
+    public function current(): mixed { return $this->__rb !== null ? ($this->__kv[1] ?? null) : $this->__cur; }
+    public function key(): mixed { return $this->__rb !== null ? ($this->__kv[0] ?? null) : $this->__k; }
+    public function next(): void {
+        $this->__k++;
+        if ($this->__rb !== null) { $this->__kv = $this->__rb->__iterAt($this->__k); return; }
+        $this->__cur = $this->__bi->next();
+    }
+    public function valid(): bool { return $this->__rb !== null ? $this->__kv !== null : $this->__cur !== IntlBreakIterator::DONE; }
+    public function rewind(): void {
+        $this->__k = 0;
+        if ($this->__rb !== null) { $this->__kv = $this->__rb->__iterAt(0); return; }
+        $this->__cur = $this->__bi->first();
+    }
 }
 
 class IntlIterator implements Iterator {
@@ -1898,3 +1961,543 @@ function intltz_get_display_name(IntlTimeZone $timezone, bool $dst = false, int 
 function intltz_to_date_time_zone(IntlTimeZone $timezone): DateTimeZone|false { return $timezone->toDateTimeZone(); }
 function intltz_get_error_code(IntlTimeZone $timezone): int|false { return $timezone->getErrorCode(); }
 function intltz_get_error_message(IntlTimeZone $timezone): string|false { return $timezone->getErrorMessage(); }
+
+class IntlCalendar {
+    const FIELD_ERA = 0; const FIELD_YEAR = 1; const FIELD_MONTH = 2; const FIELD_WEEK_OF_YEAR = 3;
+    const FIELD_WEEK_OF_MONTH = 4; const FIELD_DATE = 5; const FIELD_DAY_OF_YEAR = 6; const FIELD_DAY_OF_WEEK = 7;
+    const FIELD_DAY_OF_WEEK_IN_MONTH = 8; const FIELD_AM_PM = 9; const FIELD_HOUR = 10; const FIELD_HOUR_OF_DAY = 11;
+    const FIELD_MINUTE = 12; const FIELD_SECOND = 13; const FIELD_MILLISECOND = 14; const FIELD_ZONE_OFFSET = 15;
+    const FIELD_DST_OFFSET = 16; const FIELD_YEAR_WOY = 17; const FIELD_DOW_LOCAL = 18; const FIELD_EXTENDED_YEAR = 19;
+    const FIELD_JULIAN_DAY = 20; const FIELD_MILLISECONDS_IN_DAY = 21; const FIELD_IS_LEAP_MONTH = 22;
+    const FIELD_FIELD_COUNT = 24; const FIELD_DAY_OF_MONTH = 5;
+    const DOW_SUNDAY = 1; const DOW_MONDAY = 2; const DOW_TUESDAY = 3; const DOW_WEDNESDAY = 4;
+    const DOW_THURSDAY = 5; const DOW_FRIDAY = 6; const DOW_SATURDAY = 7;
+    const DOW_TYPE_WEEKDAY = 0; const DOW_TYPE_WEEKEND = 1; const DOW_TYPE_WEEKEND_OFFSET = 2; const DOW_TYPE_WEEKEND_CEASE = 3;
+    const WALLTIME_FIRST = 1; const WALLTIME_LAST = 0; const WALLTIME_NEXT_VALID = 2;
+
+    protected $__h = 0;
+    protected $__ec = 0;
+    protected $__em = '';
+    // A handle IntlGregorianCalendar's constructor adopts instead of opening one.
+    protected static $__adopt = 0;
+
+    private function __construct() {}
+    public function __destruct() { if ($this->__h !== 0) { __intl_free($this->__h); } }
+    public function __hid() { return $this->__h; }
+    public function __clone() {
+        $h = __intl_clone($this->__h);
+        $this->__h = $h;
+        if ($h === 0) { throw new Error('Cannot clone object of class ' . get_class($this)); }
+    }
+    // Wraps an open handle in the class PHP picks: Gregorian calendars
+    // (exactly, not iso8601) become IntlGregorianCalendar.
+    public static function __wrap($h) {
+        if (__cal(8, $h) === 'gregorian') {
+            IntlCalendar::$__adopt = $h;
+            return new IntlGregorianCalendar();
+        }
+        $c = new IntlCalendar();
+        $c->__h = $h;
+        return $c;
+    }
+    public static function __open($fn, $tz, $locale) {
+        $h = __cal(0, 0, $tz, $locale);
+        if ($h === 0) {
+            $m = $fn . '(): Error creating ICU Calendar object';
+            __intl_err(__intl_status(), $m);
+            return null;
+        }
+        return $h;
+    }
+    public function __debugInfo() {
+        $tz = $this->getTimeZone();
+        $r = ['valid' => true, 'type' => __cal(8, $this->__h), 'timeZone' => $tz->__debugInfo(),
+              'locale' => __cal(9, $this->__h, 1)];
+        $names = ['era', 'year', 'month', 'week of year', 'week of month', 'day of year', 'day of month',
+                  'day of week', 'day of week in month', 'AM/PM', 'hour', 'hour of day', 'minute', 'second',
+                  'millisecond', 'zone offset', 'DST offset', 'year for week of year', 'localized day of week',
+                  'extended year', 'julian day', 'milliseconds in day', 'is leap month'];
+        $f = [];
+        foreach ($names as $i => $n) {
+            $v = __cal(1, $this->__h, 0, $i < 5 ? $i : ($i === 5 ? 6 : ($i === 6 ? 5 : $i)), 0, 0);
+            $f[$n] = $v;
+        }
+        $r['fields'] = $f;
+        __intl_err(0, '');
+        return $r;
+    }
+    public function __reset() { $this->__ec = 0; $this->__em = ''; __intl_err(0, ''); }
+    public function __fail($fn, $msg, $code = null) {
+        $this->__ec = $code ?? __intl_status();
+        $this->__em = $fn . '(): ' . $msg;
+        __intl_err($this->__ec, $this->__em);
+        return false;
+    }
+    // Procedural intlcal_* functions shift the argument numbers by one.
+    public static function __n($fn, $n) { return strpos($fn, '::') === false ? $n + 1 : $n; }
+    public static function __field($fn, $f, $n = 1) {
+        if ($f < 0 || $f >= self::FIELD_FIELD_COUNT) {
+            throw new ValueError($fn . '(): Argument #' . self::__n($fn, $n) . ' ($field) must be a valid field');
+        }
+    }
+    public static function __dow($fn, $d) {
+        if ($d < 1 || $d > 7) {
+            throw new ValueError($fn . '(): Argument #' . self::__n($fn, 1) . ' ($dayOfWeek) must be a valid day of the week');
+        }
+    }
+    public function __op($fn, $op, $f, $v = 0, $ms = 0.0) {
+        $this->__reset();
+        $r = __cal(1, $this->__h, $op, $f, $v, $ms);
+        return $r === false ? $this->__fail($fn, 'Call to ICU method has failed') : $r;
+    }
+
+    public static function createInstance($timezone = null, ?string $locale = null): ?IntlCalendar {
+        return self::__create('IntlCalendar::createInstance', $timezone, $locale);
+    }
+    public static function __create($fn, $timezone, $locale) {
+        __intl_err(0, '');
+        $tz = IntlDateFormatter::__tz($fn, $timezone);
+        $h = self::__open($fn, $tz, $locale ?? Locale::__default());
+        return $h === null ? null : self::__wrap($h);
+    }
+    public static function fromDateTime($datetime, ?string $locale = null): ?IntlCalendar {
+        return self::__fromDateTime('IntlCalendar::fromDateTime', $datetime, $locale);
+    }
+    public static function __fromDateTime($fn, $datetime, $locale) {
+        __intl_err(0, '');
+        if (!($datetime instanceof DateTime)) { $datetime = new DateTime((string)$datetime); }
+        $ms = $datetime->getTimestamp() * 1000.0;
+        $tz = $datetime->getTimezone();
+        $c = self::__create($fn, $tz === false ? null : $tz, $locale);
+        if ($c !== null) { __cal(3, $c->__h, $ms); }
+        return $c;
+    }
+    public static function getAvailableLocales(): array { return __cal(15, 0); }
+    public static function getKeywordValuesForLocale(string $keyword, string $locale, bool $onlyCommon): IntlIterator|false {
+        __intl_err(0, '');
+        $r = __cal(16, 0, $keyword, $locale, $onlyCommon);
+        if ($r === false) {
+            __intl_err(__intl_status(), 'IntlCalendar::getKeywordValuesForLocale(): error calling underlying method');
+            return false;
+        }
+        return IntlIterator::__list($r);
+    }
+    public static function getNow(): float { return __cal(14, 0); }
+
+    public function getTime(): float|false { return $this->__getTime('IntlCalendar::getTime'); }
+    public function __getTime($fn) {
+        $this->__reset();
+        $r = __cal(2, $this->__h);
+        return $r === false ? $this->__fail($fn, 'error calling ICU Calendar::getTime') : $r;
+    }
+    public function setTime(float $timestamp): bool { return $this->__setTime('IntlCalendar::setTime', $timestamp); }
+    public function __setTime($fn, $ms) {
+        $this->__reset();
+        return __cal(3, $this->__h, $ms) === false ? $this->__fail($fn, 'Call to ICU method has failed') : true;
+    }
+    public function get(int $field): int|false { return $this->__get('IntlCalendar::get', $field); }
+    public function __get($fn, $field) { self::__field($fn, $field); return $this->__op($fn, 0, $field); }
+    public function add(int $field, int $value): bool { return $this->__add('IntlCalendar::add', $field, $value); }
+    public function __add($fn, $field, $value) {
+        self::__field($fn, $field);
+        return $this->__op($fn, 2, $field, $value) !== false;
+    }
+    public function roll(int $field, $value): bool { return $this->__roll('IntlCalendar::roll', $field, $value); }
+    public function __roll($fn, $field, $value) {
+        self::__field($fn, $field);
+        if (is_bool($value)) {
+            __deprecated_from_caller($fn . '(): Passing bool is deprecated, use 1 or -1 instead');
+            $value = $value ? 1 : -1;
+        }
+        return $this->__op($fn, 3, $field, (int)$value) !== false;
+    }
+    public function clear(?int $field = null): true { return $this->__clear('IntlCalendar::clear', $field); }
+    public function __clear($fn, $field) {
+        if ($field !== null) { self::__field($fn, $field); }
+        $this->__op($fn, 4, $field ?? -1);
+        return true;
+    }
+    public function isSet(int $field): bool { return $this->__isSet('IntlCalendar::isSet', $field); }
+    public function __isSet($fn, $field) { self::__field($fn, $field); return $this->__op($fn, 5, $field) === 1; }
+    public function getMinimum(int $field): int|false { return $this->__limit('IntlCalendar::getMinimum', 0, $field); }
+    public function getMaximum(int $field): int|false { return $this->__limit('IntlCalendar::getMaximum', 1, $field); }
+    public function getGreatestMinimum(int $field): int|false { return $this->__limit('IntlCalendar::getGreatestMinimum', 2, $field); }
+    public function getLeastMaximum(int $field): int|false { return $this->__limit('IntlCalendar::getLeastMaximum', 3, $field); }
+    public function getActualMinimum(int $field): int|false { return $this->__limit('IntlCalendar::getActualMinimum', 4, $field); }
+    public function getActualMaximum(int $field): int|false { return $this->__limit('IntlCalendar::getActualMaximum', 5, $field); }
+    public function __limit($fn, $kind, $field) { self::__field($fn, $field); return $this->__op($fn, 6 + $kind, $field); }
+    public function fieldDifference(float $timestamp, int $field): int|false {
+        return $this->__fieldDifference('IntlCalendar::fieldDifference', $timestamp, $field);
+    }
+    public function __fieldDifference($fn, $ms, $field) { self::__field($fn, $field, 2); return $this->__op($fn, 12, $field, 0, $ms); }
+    public function set(int $year, int $month, ?int $dayOfMonth = null, ?int $hour = null, ?int $minute = null, ?int $second = null): true {
+        $a = func_get_args();
+        if (count($a) > 2) {
+            __deprecated_from_caller('Calling IntlCalendar::set() with more than 2 arguments is deprecated, use either IntlCalendar::setDate() or IntlCalendar::setDateTime() instead');
+        }
+        return $this->__set('IntlCalendar::set', $a);
+    }
+    public function __set($fn, $a) {
+        $n = count($a);
+        if ($n === 4 || $n > 6) {
+            throw new ArgumentCountError('IntlCalendar::set() has no variant with exactly ' . $n . ' parameters');
+        }
+        $this->__reset();
+        if ($n === 2) {
+            self::__field($fn, $a[0]);
+            __cal(1, $this->__h, 1, $a[0], $a[1], 0);
+            return true;
+        }
+        $this->__fields($a);
+        return true;
+    }
+    // Calendar::set(y, m, d[, h, i[, s]]).
+    public function __fields($a) {
+        foreach ([1, 2, 5, 11, 12, 13] as $i => $f) {
+            if (array_key_exists($i, $a) && $a[$i] !== null) { __cal(1, $this->__h, 1, $f, $a[$i], 0); }
+        }
+    }
+    public function setDate(int $year, int $month, int $dayOfMonth): void { $this->__reset(); $this->__fields([$year, $month, $dayOfMonth]); }
+    public function setDateTime(int $year, int $month, int $dayOfMonth, int $hour, int $minute, ?int $second = null): void {
+        $this->__reset();
+        $this->__fields([$year, $month, $dayOfMonth, $hour, $minute, $second]);
+    }
+    public function getTimeZone(): IntlTimeZone|false {
+        $this->__reset();
+        $id = __cal(10, $this->__h);
+        return $id === false ? $this->__fail('IntlCalendar::getTimeZone', 'Call to ICU method has failed') : IntlTimeZone::__wrap($id);
+    }
+    public function setTimeZone($timezone): bool { return $this->__setTimeZone('IntlCalendar::setTimeZone', $timezone); }
+    public function __setTimeZone($fn, $timezone) {
+        $this->__reset();
+        if ($timezone === null) { return true; }
+        $id = IntlDateFormatter::__tz($fn, $timezone);
+        return __cal(11, $this->__h, $id) === false ? $this->__fail($fn, 'Call to ICU method has failed') : true;
+    }
+    public function getType(): string { $this->__reset(); return __cal(8, $this->__h); }
+    public function getLocale(int $type): string|false { return $this->__getLocale('IntlCalendar::getLocale', $type); }
+    public function __getLocale($fn, $type) {
+        if ($type !== 0 && $type !== 1) {
+            throw new ValueError($fn . '(): Argument #' . self::__n($fn, 1) . ' ($type) must be either Locale::ACTUAL_LOCALE or Locale::VALID_LOCALE');
+        }
+        $this->__reset();
+        $r = __cal(9, $this->__h, $type);
+        return $r === false ? $this->__fail($fn, 'Call to ICU method has failed') : $r;
+    }
+    public function __attr($a) { $this->__reset(); return __cal(4, $this->__h, $a); }
+    public function isLenient(): bool { return $this->__attr(0) !== 0; }
+    public function setLenient(bool $lenient): true { $this->__reset(); __cal(5, $this->__h, 0, $lenient ? 1 : 0); return true; }
+    public function getFirstDayOfWeek(): int|false { return $this->__attr(1); }
+    public function setFirstDayOfWeek(int $dayOfWeek): true { return $this->__setFirstDayOfWeek('IntlCalendar::setFirstDayOfWeek', $dayOfWeek); }
+    public function __setFirstDayOfWeek($fn, $d) { self::__dow($fn, $d); $this->__reset(); __cal(5, $this->__h, 1, $d); return true; }
+    public function getMinimalDaysInFirstWeek(): int|false { return $this->__attr(2); }
+    public function setMinimalDaysInFirstWeek(int $days): true { return $this->__setMinimalDays('IntlCalendar::setMinimalDaysInFirstWeek', $days); }
+    public function __setMinimalDays($fn, $d) {
+        if ($d < 1 || $d > 7) {
+            throw new ValueError($fn . '(): Argument #' . self::__n($fn, 1) . ' ($days) must be between 1 and 7');
+        }
+        $this->__reset(); __cal(5, $this->__h, 2, $d); return true;
+    }
+    public function getRepeatedWallTimeOption(): int { return $this->__attr(3); }
+    public function getSkippedWallTimeOption(): int { return $this->__attr(4); }
+    public function setRepeatedWallTimeOption(int $option): true { return $this->__setWallTime('IntlCalendar::setRepeatedWallTimeOption', 3, $option); }
+    public function setSkippedWallTimeOption(int $option): true { return $this->__setWallTime('IntlCalendar::setSkippedWallTimeOption', 4, $option); }
+    public function __setWallTime($fn, $a, $o) {
+        if ($a === 3 && $o !== 0 && $o !== 1) {
+            throw new ValueError($fn . '(): Argument #' . self::__n($fn, 1) . ' ($option) must be either IntlCalendar::WALLTIME_FIRST or IntlCalendar::WALLTIME_LAST');
+        }
+        if ($a === 4 && ($o < 0 || $o > 2)) {
+            throw new ValueError($fn . '(): Argument #' . self::__n($fn, 1) . ' ($option) must be one of IntlCalendar::WALLTIME_FIRST, IntlCalendar::WALLTIME_LAST, or IntlCalendar::WALLTIME_NEXT_VALID');
+        }
+        $this->__reset(); __cal(5, $this->__h, $a, $o); return true;
+    }
+    public function __query($fn, $op, $v = 0, $ms = 0.0, $msg = 'Call to ICU method has failed') {
+        $this->__reset();
+        $r = __cal(6, $this->__h, $op, $v, $ms);
+        return $r === false ? $this->__fail($fn, $msg) : $r;
+    }
+    public function inDaylightTime(): bool { return $this->__query('IntlCalendar::inDaylightTime', 0) === 1; }
+    public function isWeekend(?float $timestamp = null): bool { return $this->__isWeekend('IntlCalendar::isWeekend', $timestamp); }
+    public function __isWeekend($fn, $ms) {
+        if ($ms === null) {
+            $ms = __cal(2, $this->__h);
+            if ($ms === false) { $this->__fail($fn, 'Error calling ICU method'); return false; }
+        }
+        return $this->__query($fn, 1, 0, $ms, 'Error calling ICU method') === 1;
+    }
+    public function getDayOfWeekType(int $dayOfWeek): int|false { return $this->__dowQuery('IntlCalendar::getDayOfWeekType', 2, $dayOfWeek); }
+    public function getWeekendTransition(int $dayOfWeek): int|false { return $this->__dowQuery('IntlCalendar::getWeekendTransition', 3, $dayOfWeek); }
+    public function __dowQuery($fn, $op, $d) { self::__dow($fn, $d); return $this->__query($fn, $op, $d); }
+    public function isEquivalentTo(IntlCalendar $other): bool { $this->__reset(); return __cal(7, $this->__h, $other->__h); }
+    public function equals(IntlCalendar $other): bool { return $this->__cmp('IntlCalendar::equals', $other, 0); }
+    public function before(IntlCalendar $other): bool { return $this->__cmp('IntlCalendar::before', $other, -1); }
+    public function after(IntlCalendar $other): bool { return $this->__cmp('IntlCalendar::after', $other, 1); }
+    public function __cmp($fn, $other, $want) {
+        $this->__reset();
+        $a = __cal(2, $this->__h);
+        $b = $a === false ? false : __cal(2, $other->__h);
+        if ($b === false) { $this->__fail($fn, 'Call to ICU method has failed'); return false; }
+        if ($want === 0) { return $a == $b && __cal(7, $this->__h, $other->__h); }
+        return $want < 0 ? $a < $b : $a > $b;
+    }
+    public function toDateTime(): DateTime|false { return $this->__toDateTime('IntlCalendar::toDateTime'); }
+    public function __toDateTime($fn) {
+        $this->__reset();
+        $ms = __cal(2, $this->__h);
+        if ($ms === false) { return $this->__fail($fn, 'error calling ICU Calendar::getTime'); }
+        $tz = $this->getTimeZone()->toDateTimeZone();
+        if ($tz === false) { return $this->__fail($fn, 'Unable to convert IntlTimeZone to DateTimeZone', U_ILLEGAL_ARGUMENT_ERROR); }
+        $d = new DateTime('@' . (int)($ms / 1000));
+        $d->setTimezone($tz);
+        return $d;
+    }
+    public function getErrorCode(): int|false { __intl_err(0, ''); return $this->__ec; }
+    public function getErrorMessage(): string|false {
+        __intl_err(0, '');
+        return $this->__em === '' ? intl_error_name($this->__ec) : $this->__em . ': ' . intl_error_name($this->__ec);
+    }
+}
+
+class IntlGregorianCalendar extends IntlCalendar {
+    private static $__fnName = null;
+    public function __construct($timezoneOrYear = null, $localeOrMonth = null, $day = null, $hour = null, $minute = null, $second = null) {
+        if (IntlCalendar::$__adopt !== 0) {
+            $this->__h = IntlCalendar::$__adopt;
+            IntlCalendar::$__adopt = 0;
+            return;
+        }
+        $fn = self::$__fnName ?? 'IntlGregorianCalendar::__construct';
+        self::$__fnName = null;
+        $a = func_get_args();
+        if (count($a) > 2 && $fn === 'IntlGregorianCalendar::__construct') {
+            __deprecated_from_caller('Calling IntlGregorianCalendar::__construct() with more than 2 arguments is deprecated, use either IntlGregorianCalendar::createFromDate() or IntlGregorianCalendar::createFromDateTime() instead');
+        }
+        while ($a !== [] && end($a) === null) { array_pop($a); }
+        $n = count($a);
+        __intl_err(0, '');
+        if ($n <= 2) {
+            $tz = IntlDateFormatter::__tz($fn, $a[0] ?? null);
+            $h = IntlCalendar::__open($fn, $tz, isset($a[1]) ? (string)$a[1] : Locale::__default());
+        } elseif ($n === 3 || $n === 5 || $n === 6) {
+            $h = self::__dated($fn, $a);
+        } else {
+            throw new ArgumentCountError('No variant with ' . $n . ' arguments (excluding trailing NULLs)');
+        }
+        if ($h === null) { throw new IntlException(__intl_err_get()[1]); }
+        $this->__h = $h;
+    }
+    // GregorianCalendar(y, m, d[, h, i[, s]]): ICU's default locale, PHP's default zone.
+    public static function __dated($fn, $a) {
+        $h = IntlCalendar::__open($fn, date_default_timezone_get(), __intl_locale_default());
+        if ($h !== null) {
+            __cal(1, $h, 4, -1, 0, 0);
+            foreach ([1, 2, 5, 11, 12, 13] as $i => $f) {
+                if (array_key_exists($i, $a) && $a[$i] !== null) { __cal(1, $h, 1, $f, (int)$a[$i], 0); }
+            }
+        }
+        return $h;
+    }
+    public static function __procedural(array $a) {
+        self::$__fnName = 'intlgregcal_create_instance';
+        return new IntlGregorianCalendar(...$a);
+    }
+    public static function createFromDate(int $year, int $month, int $dayOfMonth): static {
+        __intl_err(0, '');
+        return IntlCalendar::__wrap(self::__dated('IntlGregorianCalendar::createFromDate', [$year, $month, $dayOfMonth]));
+    }
+    public static function createFromDateTime(int $year, int $month, int $dayOfMonth, int $hour, int $minute, ?int $second = null): static {
+        __intl_err(0, '');
+        return IntlCalendar::__wrap(self::__dated('IntlGregorianCalendar::createFromDateTime', [$year, $month, $dayOfMonth, $hour, $minute, $second]));
+    }
+    public function setGregorianChange(float $timestamp): bool { return $this->__setGregorianChange('IntlGregorianCalendar::setGregorianChange', $timestamp); }
+    public function __setGregorianChange($fn, $ms) {
+        $this->__reset();
+        return __cal(13, $this->__h, $ms) === false ? $this->__fail($fn, 'Call to ICU method has failed') : true;
+    }
+    public function getGregorianChange(): float { $this->__reset(); return __cal(12, $this->__h); }
+    public function isLeapYear(int $year): bool { $this->__reset(); return __cal(6, $this->__h, 4, $year, 0) === 1; }
+}
+
+function intlcal_create_instance($timezone = null, ?string $locale = null): ?IntlCalendar { return IntlCalendar::__create('intlcal_create_instance', $timezone, $locale); }
+function intlcal_get_keyword_values_for_locale(string $keyword, string $locale, bool $onlyCommon): IntlIterator|false {
+    return IntlCalendar::getKeywordValuesForLocale($keyword, $locale, $onlyCommon);
+}
+function intlcal_get_now(): float { return IntlCalendar::getNow(); }
+function intlcal_get_available_locales(): array { return IntlCalendar::getAvailableLocales(); }
+function intlcal_get(IntlCalendar $calendar, int $field): int|false { return $calendar->__get('intlcal_get', $field); }
+function intlcal_get_time(IntlCalendar $calendar): float|false { return $calendar->__getTime('intlcal_get_time'); }
+function intlcal_set_time(IntlCalendar $calendar, float $timestamp): bool { return $calendar->__setTime('intlcal_set_time', $timestamp); }
+function intlcal_add(IntlCalendar $calendar, int $field, int $value): bool { return $calendar->__add('intlcal_add', $field, $value); }
+function intlcal_set_time_zone(IntlCalendar $calendar, $timezone): bool { return $calendar->__setTimeZone('intlcal_set_time_zone', $timezone); }
+function intlcal_after(IntlCalendar $calendar, IntlCalendar $other): bool { return $calendar->__cmp('intlcal_after', $other, 1); }
+function intlcal_before(IntlCalendar $calendar, IntlCalendar $other): bool { return $calendar->__cmp('intlcal_before', $other, -1); }
+function intlcal_set(IntlCalendar $calendar, int $year, int $month, ?int $dayOfMonth = null, ?int $hour = null, ?int $minute = null, ?int $second = null): true {
+    __deprecated_from_caller('Function intlcal_set() is deprecated since 8.4, use IntlCalendar::set(), IntlCalendar::setDate(), or IntlCalendar::setDateTime() instead');
+    return $calendar->__set('intlcal_set', array_slice(func_get_args(), 1));
+}
+function intlcal_roll(IntlCalendar $calendar, int $field, $value): bool { return $calendar->__roll('intlcal_roll', $field, $value); }
+function intlcal_clear(IntlCalendar $calendar, ?int $field = null): true { return $calendar->__clear('intlcal_clear', $field); }
+function intlcal_field_difference(IntlCalendar $calendar, float $timestamp, int $field): int|false {
+    return $calendar->__fieldDifference('intlcal_field_difference', $timestamp, $field);
+}
+function intlcal_get_actual_maximum(IntlCalendar $calendar, int $field): int|false { return $calendar->__limit('intlcal_get_actual_maximum', 5, $field); }
+function intlcal_get_actual_minimum(IntlCalendar $calendar, int $field): int|false { return $calendar->__limit('intlcal_get_actual_minimum', 4, $field); }
+function intlcal_get_day_of_week_type(IntlCalendar $calendar, int $dayOfWeek): int|false { return $calendar->__dowQuery('intlcal_get_day_of_week_type', 2, $dayOfWeek); }
+function intlcal_get_first_day_of_week(IntlCalendar $calendar): int|false { return $calendar->getFirstDayOfWeek(); }
+function intlcal_get_least_maximum(IntlCalendar $calendar, int $field): int|false { return $calendar->__limit('intlcal_get_least_maximum', 3, $field); }
+function intlcal_get_greatest_minimum(IntlCalendar $calendar, int $field): int|false { return $calendar->__limit('intlcal_get_greatest_minimum', 2, $field); }
+function intlcal_get_locale(IntlCalendar $calendar, int $type): string|false { return $calendar->__getLocale('intlcal_get_locale', $type); }
+function intlcal_get_maximum(IntlCalendar $calendar, int $field): int|false { return $calendar->__limit('intlcal_get_maximum', 1, $field); }
+function intlcal_get_minimal_days_in_first_week(IntlCalendar $calendar): int|false { return $calendar->getMinimalDaysInFirstWeek(); }
+function intlcal_set_minimal_days_in_first_week(IntlCalendar $calendar, int $days): true { return $calendar->__setMinimalDays('intlcal_set_minimal_days_in_first_week', $days); }
+function intlcal_get_minimum(IntlCalendar $calendar, int $field): int|false { return $calendar->__limit('intlcal_get_minimum', 0, $field); }
+function intlcal_get_time_zone(IntlCalendar $calendar): IntlTimeZone|false { return $calendar->getTimeZone(); }
+function intlcal_get_type(IntlCalendar $calendar): string { return $calendar->getType(); }
+function intlcal_get_weekend_transition(IntlCalendar $calendar, int $dayOfWeek): int|false { return $calendar->__dowQuery('intlcal_get_weekend_transition', 3, $dayOfWeek); }
+function intlcal_in_daylight_time(IntlCalendar $calendar): bool { return $calendar->__query('intlcal_in_daylight_time', 0) === 1; }
+function intlcal_is_lenient(IntlCalendar $calendar): bool { return $calendar->isLenient(); }
+function intlcal_is_set(IntlCalendar $calendar, int $field): bool { return $calendar->__isSet('intlcal_is_set', $field); }
+function intlcal_is_equivalent_to(IntlCalendar $calendar, IntlCalendar $other): bool { return $calendar->isEquivalentTo($other); }
+function intlcal_is_weekend(IntlCalendar $calendar, ?float $timestamp = null): bool { return $calendar->__isWeekend('intlcal_is_weekend', $timestamp); }
+function intlcal_set_first_day_of_week(IntlCalendar $calendar, int $dayOfWeek): true { return $calendar->__setFirstDayOfWeek('intlcal_set_first_day_of_week', $dayOfWeek); }
+function intlcal_set_lenient(IntlCalendar $calendar, bool $lenient): true { return $calendar->setLenient($lenient); }
+function intlcal_get_repeated_wall_time_option(IntlCalendar $calendar): int { return $calendar->getRepeatedWallTimeOption(); }
+function intlcal_equals(IntlCalendar $calendar, IntlCalendar $other): bool { return $calendar->__cmp('intlcal_equals', $other, 0); }
+function intlcal_get_skipped_wall_time_option(IntlCalendar $calendar): int { return $calendar->getSkippedWallTimeOption(); }
+function intlcal_set_repeated_wall_time_option(IntlCalendar $calendar, int $option): true { return $calendar->__setWallTime('intlcal_set_repeated_wall_time_option', 3, $option); }
+function intlcal_set_skipped_wall_time_option(IntlCalendar $calendar, int $option): true { return $calendar->__setWallTime('intlcal_set_skipped_wall_time_option', 4, $option); }
+function intlcal_from_date_time($datetime, ?string $locale = null): ?IntlCalendar { return IntlCalendar::__fromDateTime('intlcal_from_date_time', $datetime, $locale); }
+function intlcal_to_date_time(IntlCalendar $calendar): DateTime|false { return $calendar->__toDateTime('intlcal_to_date_time'); }
+function intlcal_get_error_code(IntlCalendar $calendar): int|false { return $calendar->getErrorCode(); }
+function intlcal_get_error_message(IntlCalendar $calendar): string|false { return $calendar->getErrorMessage(); }
+function intlgregcal_create_instance($timezoneOrYear = null, $localeOrMonth = null, $day = null, $hour = null, $minute = null, $second = null): ?IntlGregorianCalendar {
+    __deprecated_from_caller('Function intlgregcal_create_instance() is deprecated since 8.4, use IntlGregorianCalendar::__construct(), IntlGregorianCalendar::createFromDate(), or IntlGregorianCalendar::createFromDateTime() instead');
+    return IntlGregorianCalendar::__procedural(func_get_args());
+}
+function intlgregcal_set_gregorian_change(IntlGregorianCalendar $calendar, float $timestamp): bool { return $calendar->__setGregorianChange('intlgregcal_set_gregorian_change', $timestamp); }
+function intlgregcal_get_gregorian_change(IntlGregorianCalendar $calendar): float { return $calendar->getGregorianChange(); }
+function intlgregcal_is_leap_year(IntlGregorianCalendar $calendar, int $year): bool { return $calendar->isLeapYear($year); }
+
+class ResourceBundle implements IteratorAggregate, Countable {
+    private $__h = 0;
+    private $__ec = 0;
+    private $__em = '';
+    private static $__quiet = null;
+
+    public function __construct(?string $locale, ?string $bundle, bool $fallback = true) {
+        $fn = self::$__quiet ?? 'ResourceBundle::__construct';
+        $quiet = self::$__quiet !== null;
+        self::$__quiet = null;
+        // A nested table/array adopting its handle (resourcebundle_extract_value).
+        if (is_int($fn)) { $this->__h = $fn; return; }
+        __intl_err(0, '');
+        $locale ??= Locale::__default();
+        $msg = null; $code = U_ILLEGAL_ARGUMENT_ERROR;
+        if (strlen($locale) > INTL_MAX_LOCALE_LEN) {
+            $msg = 'Locale string too long, should be no longer than ' . INTL_MAX_LOCALE_LEN . ' characters';
+        } else {
+            $r = __rb(0, 0, $bundle, $locale, $fallback);
+            if ($r === false) { $msg = 'Cannot load libICU resource bundle'; $code = __intl_status(); }
+            elseif (!$fallback && ($r[1] === -128 || $r[1] === -127)) {
+                __intl_free($r[0]);
+                $msg = "Cannot load libICU resource '" . ($bundle ?? '(default data)') . "' without fallback from " . $locale . ' to ' . $r[2];
+                $code = $r[1];
+            } else { $this->__h = $r[0]; return; }
+        }
+        __intl_err($code, $fn . '(): ' . $msg);
+        if (!$quiet) { throw new IntlException($fn . '(): ' . $msg); }
+    }
+    public function __destruct() { if ($this->__h !== 0) { __intl_free($this->__h); } }
+    public static function __adopt($h) {
+        self::$__quiet = $h;
+        return new ResourceBundle(null, null);
+    }
+    public static function create(?string $locale, ?string $bundle, bool $fallback = true): ?ResourceBundle {
+        return self::__create('ResourceBundle::create', $locale, $bundle, $fallback);
+    }
+    public static function __create($fn, $locale, $bundle, $fallback) {
+        self::$__quiet = $fn;
+        $b = new ResourceBundle($locale, $bundle, $fallback);
+        return $b->__h === 0 ? null : $b;
+    }
+    public function __set_err($fn, $code, $msg) {
+        $this->__ec = $code;
+        $this->__em = $fn . '(): ' . $msg;
+        __intl_err($code, $this->__em);
+    }
+    // resourcebundle_extract_value.
+    public function __extract($fn, $e) {
+        [, $ty, $v] = $e;
+        if ($ty === 0) { return $v; }
+        if ($ty === 1) { $this->__ec = 0; $this->__em = ''; return self::__adopt($v); }
+        if ($ty === 3) { $this->__set_err($fn, $v[0], 'Failed to retrieve ' . $v[1] . ' value'); return false; }
+        $this->__set_err($fn, U_ILLEGAL_ARGUMENT_ERROR, 'Unknown resource type');
+        return false;
+    }
+    // resourcebundle_array_fetch.
+    public function __fetch($fn, $index, $fallback) {
+        __intl_err(0, '');
+        $this->__ec = 0; $this->__em = '';
+        $what = is_int($index) ? (string)$index : "'" . $index . "'";
+        $e = __rb(2, $this->__h, $index);
+        if ($e === false) {
+            $this->__set_err($fn, __intl_status(), 'Cannot load resource element ' . $what);
+            return null;
+        }
+        if (!$fallback && ($e[0] === -128 || $e[0] === -127)) {
+            if ($e[1] === 1) { __intl_free($e[2]); }
+            $this->__set_err($fn, $e[0], 'Cannot load element ' . $what . ' without fallback from to (null)');
+            return null;
+        }
+        return $this->__extract($fn, $e);
+    }
+    // The dimension read handler: errors carry the active function's name.
+    public function __dimGet($offset) {
+        if (is_string($offset)) {
+            if ($offset === '') { throw new ValueError('Offset must not be empty'); }
+        } elseif (!is_int($offset)) {
+            throw new TypeError('Cannot access offset of type ' . get_debug_type($offset) . ' on ResourceBundle');
+        }
+        $f = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 2)[1] ?? [];
+        $fn = isset($f['function']) ? (isset($f['class']) ? $f['class'] . '::' : '') . $f['function'] : 'main';
+        return $this->__fetch($fn, $offset, true);
+    }
+    public function get(string|int $index, bool $fallback = true): mixed { return $this->__getAt('ResourceBundle::get', $index, $fallback, 1); }
+    public function __getAt($fn, $index, $fallback, $n) {
+        if ($index === '') { throw new ValueError($fn . '(): Argument #' . $n . ' ($index) must not be empty'); }
+        return $this->__fetch($fn, $index, $fallback);
+    }
+    public function count(): int { return __rb(1, $this->__h); }
+    public static function getLocales(string $bundle): array|false { return self::__locales('ResourceBundle::getLocales', $bundle); }
+    public static function __locales($fn, $bundle) {
+        __intl_err(0, '');
+        $r = __rb(4, 0, $bundle === '' ? null : $bundle);
+        if ($r === false) { __intl_err(__intl_status(), $fn . '(): Cannot fetch locales list'); }
+        return $r;
+    }
+    public function getIterator(): Iterator { return InternalIterator::__makeRb($this); }
+    // One step of the bundle iterator: [key, value] or null past the end.
+    public function __iterAt($i) {
+        $r = __rb(3, $this->__h, $i, $this->__ec);
+        if ($r === false) { return null; }
+        $f = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 3)[2] ?? [];
+        $fn = isset($f['function']) ? (isset($f['class']) ? $f['class'] . '::' : '') . $f['function'] : 'main';
+        return [$r[0] ?? $i, $this->__extract($fn, $r[1])];
+    }
+    public function getErrorCode(): int { __intl_err(0, ''); return $this->__ec; }
+    public function getErrorMessage(): string {
+        __intl_err(0, '');
+        return $this->__em === '' ? intl_error_name($this->__ec) : $this->__em . ': ' . intl_error_name($this->__ec);
+    }
+}
+
+function resourcebundle_create(?string $locale, ?string $bundle, bool $fallback = true): ?ResourceBundle {
+    return ResourceBundle::__create('resourcebundle_create', $locale, $bundle, $fallback);
+}
+function resourcebundle_get(ResourceBundle $bundle, string|int $index, bool $fallback = true): mixed {
+    return $bundle->__getAt('resourcebundle_get', $index, $fallback, 2);
+}
+function resourcebundle_count(ResourceBundle $bundle): int { return $bundle->count(); }
+function resourcebundle_locales(string $bundle): array|false { return ResourceBundle::__locales('resourcebundle_locales', $bundle); }
+function resourcebundle_get_error_code(ResourceBundle $bundle): int { return $bundle->getErrorCode(); }
+function resourcebundle_get_error_message(ResourceBundle $bundle): string { return $bundle->getErrorMessage(); }

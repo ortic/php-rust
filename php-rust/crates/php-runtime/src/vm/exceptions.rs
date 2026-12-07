@@ -36,7 +36,7 @@ impl<'m> Vm<'m> {
                 self.error_log
                     .push(format!("PHP Fatal error:  {msg} in {file} on line {line}").into_bytes());
             }
-            if !de_stderr && !self.ini.get_bool(b"display_errors") {
+            if !de_stderr && !self.ini.display_errors_on() {
                 return;
             }
             let bt = self.ini.get_bool(b"fatal_error_backtraces") && !trace.is_empty();
@@ -133,7 +133,7 @@ impl<'m> Vm<'m> {
                 .into_bytes(),
             );
         }
-        if !de_stderr && !self.ini.get_bool(b"display_errors") {
+        if !de_stderr && !self.ini.display_errors_on() {
             return;
         }
         if self.ini.get_bool(b"html_errors") {

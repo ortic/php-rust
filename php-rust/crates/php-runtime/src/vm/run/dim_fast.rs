@@ -43,6 +43,14 @@ impl<'m> Vm<'m> {
                 return Ok(());
             }
         }
+        // ext/intl's ResourceBundle reads dimensions without implementing
+        // ArrayAccess (its read_dimension handler): the prelude's `__dimGet`.
+        if let Zval::Object(o) = &base {
+            if o.borrow().class_name.as_bytes().eq_ignore_ascii_case(b"resourcebundle") {
+                self.enter_object_method(base.clone(), b"__dimGet", vec![key], RetMode::Stack)?;
+                return Ok(());
+            }
+        }
         // `$o[$k]` on an ArrayAccess object dispatches `offsetGet` (step 51).
         if let Some(recv) = self.as_arrayaccess(&base) {
             self.enter_object_method(recv, b"offsetGet", vec![key], RetMode::Stack)?;

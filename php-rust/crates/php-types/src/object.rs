@@ -525,6 +525,9 @@ pub fn is_opaque_handle_class(name: &[u8]) -> bool {
         || name.eq_ignore_ascii_case(b"intlrulebasedbreakiterator")
         || name.eq_ignore_ascii_case(b"intlcodepointbreakiterator")
         || name.eq_ignore_ascii_case(b"intltimezone")
+        || name.eq_ignore_ascii_case(b"intlcalendar")
+        || name.eq_ignore_ascii_case(b"intlgregoriancalendar")
+        || name.eq_ignore_ascii_case(b"resourcebundle")
         || name.eq_ignore_ascii_case(b"intliterator")
         || name.eq_ignore_ascii_case(b"intlpartsiterator")
 }
@@ -546,6 +549,8 @@ pub fn is_cloneable_handle_class(name: &[u8]) -> bool {
         || name.eq_ignore_ascii_case(b"intlrulebasedbreakiterator")
         || name.eq_ignore_ascii_case(b"intlcodepointbreakiterator")
         || name.eq_ignore_ascii_case(b"intltimezone")
+        || name.eq_ignore_ascii_case(b"intlcalendar")
+        || name.eq_ignore_ascii_case(b"intlgregoriancalendar")
 }
 
 pub fn unmangle_prop_key<'a>(key: &'a [u8], info: &ObjectInfo) -> (&'a [u8], PropVis) {

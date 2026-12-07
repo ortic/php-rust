@@ -15,6 +15,7 @@ use std::ffi::{c_char, c_void, CStr, CString};
 pub type UErrorCode = i32;
 pub const U_ZERO_ERROR: UErrorCode = 0;
 pub const U_ILLEGAL_ARGUMENT_ERROR: UErrorCode = 1;
+pub const U_MISSING_RESOURCE_ERROR: UErrorCode = 2;
 pub const U_INVALID_CHAR_FOUND: UErrorCode = 10;
 pub const U_BUFFER_OVERFLOW_ERROR: UErrorCode = 15;
 pub const U_UNSUPPORTED_ERROR: UErrorCode = 16;
@@ -87,6 +88,19 @@ icu_extern! {
     fn uloc_isRightToLeft(loc: *const c_char) -> bool;
     fn uloc_acceptLanguageFromHTTP(out: *mut c_char, cap: i32, res: *mut i32, http: *const c_char, avail: *mut c_void, st: *mut UErrorCode) -> i32;
     fn ures_openAvailableLocales(pkg: *const c_char, st: *mut UErrorCode) -> *mut c_void;
+    fn ures_open(path: *const c_char, loc: *const c_char, st: *mut UErrorCode) -> *mut c_void;
+    fn ures_openDirect(path: *const c_char, loc: *const c_char, st: *mut UErrorCode) -> *mut c_void;
+    fn ures_close(r: *mut c_void);
+    fn ures_getSize(r: *const c_void) -> i32;
+    fn ures_getType(r: *const c_void) -> i32;
+    fn ures_getKey(r: *const c_void) -> *const c_char;
+    fn ures_getByIndex(r: *const c_void, i: i32, fill: *mut c_void, st: *mut UErrorCode) -> *mut c_void;
+    fn ures_getByKey(r: *const c_void, k: *const c_char, fill: *mut c_void, st: *mut UErrorCode) -> *mut c_void;
+    fn ures_getString(r: *const c_void, len: *mut i32, st: *mut UErrorCode) -> *const u16;
+    fn ures_getBinary(r: *const c_void, len: *mut i32, st: *mut UErrorCode) -> *const u8;
+    fn ures_getInt(r: *const c_void, st: *mut UErrorCode) -> i32;
+    fn ures_getIntVector(r: *const c_void, len: *mut i32, st: *mut UErrorCode) -> *const i32;
+    fn ures_getLocaleByType(r: *const c_void, ty: i32, st: *mut UErrorCode) -> *const c_char;
     fn uenum_close(e: *mut c_void);
     fn uenum_unext(e: *mut c_void, len: *mut i32, st: *mut UErrorCode) -> *const u16;
     fn utrans_openU(id: *const u16, idlen: i32, dir: i32, rules: *const u16, rlen: i32, pe: *mut UParseError, st: *mut UErrorCode) -> *mut c_void;
@@ -108,6 +122,7 @@ icu_extern! {
     fn udat_getLocaleByType(f: *const c_void, ty: i32, st: *mut UErrorCode) -> *const c_char;
     fn udat_getCalendar(f: *const c_void) -> *const c_void;
     fn udat_setCalendar(f: *mut c_void, cal: *const c_void);
+    fn udat_parseCalendar(f: *const c_void, cal: *mut c_void, t: *const u16, len: i32, pp: *mut i32, st: *mut UErrorCode);
     fn ucal_open(tz: *const u16, tzl: i32, loc: *const c_char, ty: i32, st: *mut UErrorCode) -> *mut c_void;
     fn ucal_clone(c: *const c_void, st: *mut UErrorCode) -> *mut c_void;
     fn ucal_close(c: *mut c_void);
@@ -116,6 +131,31 @@ icu_extern! {
     fn ucal_clear(c: *mut c_void);
     fn ucal_setDateTime(c: *mut c_void, y: i32, m: i32, d: i32, h: i32, mi: i32, s: i32, st: *mut UErrorCode);
     fn ucal_getMillis(c: *const c_void, st: *mut UErrorCode) -> f64;
+    fn ucal_get(c: *const c_void, f: i32, st: *mut UErrorCode) -> i32;
+    fn ucal_set(c: *mut c_void, f: i32, v: i32);
+    fn ucal_add(c: *mut c_void, f: i32, v: i32, st: *mut UErrorCode);
+    fn ucal_roll(c: *mut c_void, f: i32, v: i32, st: *mut UErrorCode);
+    fn ucal_clearField(c: *mut c_void, f: i32);
+    fn ucal_isSet(c: *const c_void, f: i32) -> bool;
+    fn ucal_setMillis(c: *mut c_void, ms: f64, st: *mut UErrorCode);
+    fn ucal_getLimit(c: *const c_void, f: i32, ty: i32, st: *mut UErrorCode) -> i32;
+    fn ucal_getAttribute(c: *const c_void, a: i32) -> i32;
+    fn ucal_setAttribute(c: *mut c_void, a: i32, v: i32);
+    fn ucal_getFieldDifference(c: *mut c_void, target: f64, f: i32, st: *mut UErrorCode) -> i32;
+    fn ucal_inDaylightTime(c: *const c_void, st: *mut UErrorCode) -> bool;
+    fn ucal_isWeekend(c: *const c_void, d: f64, st: *mut UErrorCode) -> bool;
+    fn ucal_getDayOfWeekType(c: *const c_void, dow: i32, st: *mut UErrorCode) -> i32;
+    fn ucal_getWeekendTransition(c: *const c_void, dow: i32, st: *mut UErrorCode) -> i32;
+    fn ucal_equivalentTo(a: *const c_void, b: *const c_void) -> bool;
+    fn ucal_getType(c: *const c_void, st: *mut UErrorCode) -> *const c_char;
+    fn ucal_getLocaleByType(c: *const c_void, ty: i32, st: *mut UErrorCode) -> *const c_char;
+    fn ucal_getGregorianChange(c: *const c_void, st: *mut UErrorCode) -> f64;
+    fn ucal_setGregorianChange(c: *mut c_void, d: f64, st: *mut UErrorCode);
+    fn ucal_getNow() -> f64;
+    fn ucal_getKeywordValuesForLocale(key: *const c_char, loc: *const c_char, common: bool, st: *mut UErrorCode) -> *mut c_void;
+    fn ucal_countAvailable() -> i32;
+    fn ucal_getAvailable(i: i32) -> *const c_char;
+    fn uenum_next(e: *mut c_void, len: *mut i32, st: *mut UErrorCode) -> *const c_char;
     fn ucal_getDefaultTimeZone(out: *mut u16, cap: i32, st: *mut UErrorCode) -> i32;
     fn ucal_getCanonicalTimeZoneID(id: *const u16, len: i32, out: *mut u16, cap: i32, sys: *mut bool, st: *mut UErrorCode) -> i32;
     fn u_isalnum(c: i32) -> i8;
@@ -653,6 +693,29 @@ impl DateFmt {
         let c = unsafe { sys::udat_getCalendar(self.0) };
         fill_u16(|out, cap, st| unsafe { sys::ucal_getTimeZoneID(c, out, cap, st) }).map(|u| from_u16(&u))
     }
+    /// A clone of the formatter's calendar (getCalendarObject).
+    pub fn calendar(&self) -> Result<Cal, UErrorCode> {
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: the calendar is owned by the live formatter; the clone is ours.
+        let c = unsafe { sys::ucal_clone(sys::udat_getCalendar(self.0), &mut st) };
+        if st > 0 || c.is_null() { Err(st.max(U_ILLEGAL_ARGUMENT_ERROR)) } else { Ok(Cal(c)) }
+    }
+    /// `udat_setCalendar`: the formatter keeps its own copy.
+    pub fn adopt_calendar(&mut self, c: &Cal) {
+        // SAFETY: both live; ICU copies the calendar.
+        unsafe { sys::udat_setCalendar(self.0, c.0) }
+    }
+    /// `udat_parseCalendar` into the formatter's OWN calendar, like ext/intl
+    /// (fields the text lacks keep their previous values).
+    pub fn parse_calendar(&mut self, text: &[u16], pos: &mut i32) -> Result<(), UErrorCode> {
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: live formatter; its calendar is mutated in place as ext/intl does.
+        unsafe {
+            let c = sys::udat_getCalendar(self.0) as *mut c_void;
+            sys::udat_parseCalendar(self.0, c, text.as_ptr(), text.len() as i32, pos, &mut st);
+        }
+        if st > 0 { Err(st) } else { Ok(()) }
+    }
     pub fn set_tz(&mut self, tz: &[u16]) -> Result<(), UErrorCode> {
         let mut st = U_ZERO_ERROR;
         // SAFETY: clone of the formatter's calendar, re-adopted by copy, closed.
@@ -1118,6 +1181,7 @@ unsafe extern "C" {
     fn phpr_msg_parse(m: *const c_void, t: *const u16, len: i32, count: *mut i32, st: *mut UErrorCode) -> *mut PhprMsgArg;
     fn phpr_msg_parse_free(a: *mut PhprMsgArg, n: i32);
     fn phpr_msg_set_tz(m: *mut c_void, id: *const u16, len: i32);
+    fn phpr_cal_is_leap(cal: *mut c_void, year: i32) -> i32;
     fn phpr_brk_rules(bi: *mut c_void, out: *mut u16, cap: i32, st: *mut UErrorCode) -> i32;
     fn phpr_tz_info(id: *const u16, len: i32, date: f64, local: i32, info: *mut i32, out: *mut u16, cap: i32, st: *mut UErrorCode) -> i32;
     fn phpr_tz_display(id: *const u16, len: i32, dl: i32, style: i32, loc: *const c_char, out: *mut u16, cap: i32, st: *mut UErrorCode) -> i32;
@@ -1425,5 +1489,332 @@ pub fn tz_enum(kind: i32, region: Option<&[u8]>, offset: i32, ty: i32, has_offse
         }
         buf.truncate(n as usize);
         return Ok(buf.split(|&u| u == 0).filter(|s| !s.is_empty()).map(from_u16).collect());
+    }
+}
+
+// ------------------------------ IntlCalendar ------------------------------
+
+/// An owned `UCalendar*`. Every call takes `&mut self` (ICU recomputes
+/// fields lazily, mutating the calendar even in getters).
+pub struct Cal(*mut c_void);
+
+fn st_ok<T>(v: T, st: UErrorCode) -> Result<T, UErrorCode> {
+    if st > 0 { Err(st) } else { Ok(v) }
+}
+
+impl Cal {
+    /// `ucal_open(zone, locale, UCAL_DEFAULT)` (the locale's calendar type).
+    pub fn open(tz: &[u16], locale: &[u8]) -> Result<Cal, UErrorCode> {
+        let l = cstr(locale);
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: valid inputs; ICU copies them.
+        let c = unsafe { sys::ucal_open(tz.as_ptr(), tz.len() as i32, l.as_ptr(), 0, &mut st) };
+        if st > 0 || c.is_null() {
+            return Err(st.max(U_ILLEGAL_ARGUMENT_ERROR));
+        }
+        Ok(Cal(c))
+    }
+    pub fn try_clone(&self) -> Result<Cal, UErrorCode> {
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: live calendar.
+        let c = unsafe { sys::ucal_clone(self.0, &mut st) };
+        if st > 0 || c.is_null() { Err(st.max(U_ILLEGAL_ARGUMENT_ERROR)) } else { Ok(Cal(c)) }
+    }
+    pub fn ptr(&self) -> *const c_void {
+        self.0
+    }
+    /// Field operations: 0 get, 1 set, 2 add, 3 roll, 4 clear (field < 0:
+    /// all), 5 isSet, 6..=11 the limits (MINIMUM..ACTUAL_MAXIMUM),
+    /// 12 fieldDifference to millis `ms`.
+    pub fn field(&mut self, op: i32, f: i32, v: i32, ms: f64) -> Result<i64, UErrorCode> {
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: live calendar; fields are range-checked by the caller.
+        let r = unsafe {
+            match op {
+                0 => sys::ucal_get(self.0, f, &mut st) as i64,
+                1 => {
+                    sys::ucal_set(self.0, f, v);
+                    1
+                }
+                2 => {
+                    sys::ucal_add(self.0, f, v, &mut st);
+                    1
+                }
+                3 => {
+                    sys::ucal_roll(self.0, f, v, &mut st);
+                    1
+                }
+                4 => {
+                    if f < 0 {
+                        sys::ucal_clear(self.0);
+                    } else {
+                        sys::ucal_clearField(self.0, f);
+                    }
+                    1
+                }
+                5 => sys::ucal_isSet(self.0, f) as i64,
+                6..=11 => sys::ucal_getLimit(self.0, f, op - 6, &mut st) as i64,
+                _ => sys::ucal_getFieldDifference(self.0, ms, f, &mut st) as i64,
+            }
+        };
+        st_ok(r, st)
+    }
+    pub fn millis(&mut self) -> Result<f64, UErrorCode> {
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: live calendar.
+        let v = unsafe { sys::ucal_getMillis(self.0, &mut st) };
+        st_ok(v, st)
+    }
+    pub fn set_millis(&mut self, ms: f64) -> Result<(), UErrorCode> {
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: live calendar.
+        unsafe { sys::ucal_setMillis(self.0, ms, &mut st) };
+        st_ok((), st)
+    }
+    pub fn attr(&self, a: i32) -> i32 {
+        // SAFETY: live calendar.
+        unsafe { sys::ucal_getAttribute(self.0, a) }
+    }
+    pub fn set_attr(&mut self, a: i32, v: i32) {
+        // SAFETY: live calendar.
+        unsafe { sys::ucal_setAttribute(self.0, a, v) }
+    }
+    /// 0 inDaylightTime, 1 isWeekend(ms), 2 dayOfWeekType(v), 3
+    /// weekendTransition(v), 4 isLeapYear(v).
+    pub fn query(&mut self, op: i32, v: i32, ms: f64) -> Result<i64, UErrorCode> {
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: live calendar.
+        let r = unsafe {
+            match op {
+                0 => sys::ucal_inDaylightTime(self.0, &mut st) as i64,
+                1 => sys::ucal_isWeekend(self.0, ms, &mut st) as i64,
+                2 => sys::ucal_getDayOfWeekType(self.0, v, &mut st) as i64,
+                3 => sys::ucal_getWeekendTransition(self.0, v, &mut st) as i64,
+                _ => phpr_cal_is_leap(self.0, v) as i64,
+            }
+        };
+        st_ok(r, st)
+    }
+    pub fn equivalent(&self, other: *const c_void) -> bool {
+        // SAFETY: both live calendars.
+        unsafe { sys::ucal_equivalentTo(self.0, other) }
+    }
+    pub fn cal_type(&self) -> Vec<u8> {
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: static keyword string.
+        static_cstr(unsafe { sys::ucal_getType(self.0, &mut st) })
+    }
+    pub fn locale(&self, ty: i32) -> Result<Vec<u8>, UErrorCode> {
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: owned by the calendar.
+        let p = unsafe { sys::ucal_getLocaleByType(self.0, ty, &mut st) };
+        st_ok(static_cstr(p), st)
+    }
+    pub fn tz_id(&self) -> Result<Vec<u8>, UErrorCode> {
+        let c = self.0;
+        // SAFETY: live calendar, sized buffer.
+        fill_u16(|out, cap, st| unsafe { sys::ucal_getTimeZoneID(c, out, cap, st) }).map(|u| from_u16(&u))
+    }
+    pub fn set_tz(&mut self, id: &[u16]) -> Result<(), UErrorCode> {
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: live calendar; ICU copies the ID.
+        unsafe { sys::ucal_setTimeZone(self.0, id.as_ptr(), id.len() as i32, &mut st) };
+        st_ok((), st)
+    }
+    pub fn gregorian_change(&self) -> Result<f64, UErrorCode> {
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: live calendar.
+        let v = unsafe { sys::ucal_getGregorianChange(self.0, &mut st) };
+        st_ok(v, st)
+    }
+    pub fn set_gregorian_change(&mut self, ms: f64) -> Result<(), UErrorCode> {
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: live calendar.
+        unsafe { sys::ucal_setGregorianChange(self.0, ms, &mut st) };
+        st_ok((), st)
+    }
+}
+
+impl Drop for Cal {
+    fn drop(&mut self) {
+        // SAFETY: owned pointer from ucal_open/clone, closed exactly once.
+        unsafe { sys::ucal_close(self.0) }
+    }
+}
+
+pub fn cal_now() -> f64 {
+    // SAFETY: no arguments.
+    unsafe { sys::ucal_getNow() }
+}
+
+/// `ucal_getAvailable` locales.
+pub fn cal_available() -> Vec<Vec<u8>> {
+    // SAFETY: indices below ucal_countAvailable; static strings.
+    unsafe { (0..sys::ucal_countAvailable()).map(|i| static_cstr(sys::ucal_getAvailable(i))).collect() }
+}
+
+/// `ucal_getKeywordValuesForLocale`.
+pub fn cal_keyword_values(key: &[u8], locale: &[u8], common: bool) -> Result<Vec<Vec<u8>>, UErrorCode> {
+    let (k, l) = (cstr(key), cstr(locale));
+    let mut st = U_ZERO_ERROR;
+    // SAFETY: enumeration owned and closed here.
+    unsafe {
+        let e = sys::ucal_getKeywordValuesForLocale(k.as_ptr(), l.as_ptr(), common, &mut st);
+        if st > 0 || e.is_null() {
+            return Err(st.max(U_ILLEGAL_ARGUMENT_ERROR));
+        }
+        let mut out = Vec::new();
+        loop {
+            let mut n = 0;
+            let p = sys::uenum_next(e, &mut n, &mut st);
+            if p.is_null() || st > 0 {
+                break;
+            }
+            out.push(static_cstr(p));
+        }
+        sys::uenum_close(e);
+        st_ok(out, st)
+    }
+}
+
+/// A `UResourceBundle` (ResourceBundle and its nested tables/arrays).
+pub struct Res(*mut c_void);
+
+/// A leaf value as `resourcebundle_extract_value` reads it.
+pub enum ResVal {
+    Str(Vec<u8>),
+    Bin(Vec<u8>),
+    Int(i32),
+    Ints(Vec<i32>),
+    /// URES_TABLE / URES_ARRAY: the bundle itself becomes a ResourceBundle.
+    Nested,
+    Unknown,
+}
+
+fn res_wrap(p: *mut c_void, st: UErrorCode) -> Result<Res, UErrorCode> {
+    // A failed lookup may still hand back an allocated fill-in: own it so it closes.
+    let r = if p.is_null() { None } else { Some(Res(p)) };
+    match r {
+        Some(r) if st <= 0 => Ok(r),
+        _ => Err(st.max(U_MISSING_RESOURCE_ERROR)),
+    }
+}
+
+impl Res {
+    /// `ures_open` / `ures_openDirect` (no fallback); `Ok` carries the
+    /// (possibly warning) status.
+    pub fn open(path: Option<&[u8]>, locale: &[u8], fallback: bool) -> Result<(Res, UErrorCode), UErrorCode> {
+        let p = path.map(cstr);
+        let l = cstr(locale);
+        let pp = p.as_ref().map_or(std::ptr::null(), |c| c.as_ptr());
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: valid C strings; the bundle is owned by the result.
+        let r = unsafe {
+            if fallback { sys::ures_open(pp, l.as_ptr(), &mut st) } else { sys::ures_openDirect(pp, l.as_ptr(), &mut st) }
+        };
+        res_wrap(r, st).map(|r| (r, st))
+    }
+    pub fn size(&self) -> i32 {
+        // SAFETY: live bundle.
+        unsafe { sys::ures_getSize(self.0) }
+    }
+    /// URES_* type (2 table, 8 array, ...).
+    pub fn kind(&self) -> i32 {
+        // SAFETY: live bundle.
+        unsafe { sys::ures_getType(self.0) }
+    }
+    pub fn key(&self) -> Vec<u8> {
+        // SAFETY: live bundle; key owned by it.
+        static_cstr(unsafe { sys::ures_getKey(self.0) })
+    }
+    pub fn actual_locale(&self) -> Option<Vec<u8>> {
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: live bundle.
+        let p = unsafe { sys::ures_getLocaleByType(self.0, 0, &mut st) };
+        if st > 0 { None } else { Some(static_cstr(p)) }
+    }
+    /// `ures_getByIndex`; `Ok` carries the (possibly warning) status.
+    pub fn by_index(&self, i: i32) -> Result<(Res, UErrorCode), UErrorCode> {
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: live bundle; NULL fill-in allocates a new one.
+        let r = unsafe { sys::ures_getByIndex(self.0, i, std::ptr::null_mut(), &mut st) };
+        res_wrap(r, st).map(|r| (r, st))
+    }
+    /// `ures_getByKey` (it falls back along the parent chain of a bundle
+    /// opened with fallback, reporting a warning status, like ext/intl).
+    pub fn by_key(&self, key: &[u8]) -> Result<(Res, UErrorCode), UErrorCode> {
+        let k = cstr(key);
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: live bundle; NULL fill-in allocates a new one.
+        let r = unsafe {
+            sys::ures_getByKey(self.0, k.as_ptr(), std::ptr::null_mut(), &mut st)
+        };
+        res_wrap(r, st).map(|r| (r, st))
+    }
+    /// The value, read with the caller's incoming status like ext/intl
+    /// (a failing status makes ICU's getters fail without looking).
+    pub fn value(&self, st_in: UErrorCode) -> Result<ResVal, UErrorCode> {
+        let mut st = st_in;
+        let mut n = 0i32;
+        // SAFETY: live bundle; returned buffers are owned by ICU's data and copied.
+        unsafe {
+            let v = match self.kind() {
+                0 | 6 => {
+                    let p = sys::ures_getString(self.0, &mut n, &mut st);
+                    if st > 0 || p.is_null() { return Err(st.max(U_ILLEGAL_ARGUMENT_ERROR)) }
+                    ResVal::Str(from_u16(std::slice::from_raw_parts(p, n as usize)))
+                }
+                1 => {
+                    let p = sys::ures_getBinary(self.0, &mut n, &mut st);
+                    if st > 0 { return Err(st) }
+                    ResVal::Bin(if p.is_null() { Vec::new() } else { std::slice::from_raw_parts(p, n as usize).to_vec() })
+                }
+                7 => {
+                    let v = sys::ures_getInt(self.0, &mut st);
+                    if st > 0 { return Err(st) }
+                    ResVal::Int(v)
+                }
+                14 => {
+                    let p = sys::ures_getIntVector(self.0, &mut n, &mut st);
+                    if st > 0 { return Err(st) }
+                    ResVal::Ints(if p.is_null() { Vec::new() } else { std::slice::from_raw_parts(p, n as usize).to_vec() })
+                }
+                2 | 8 => ResVal::Nested,
+                _ => ResVal::Unknown,
+            };
+            Ok(v)
+        }
+    }
+}
+
+impl Drop for Res {
+    fn drop(&mut self) {
+        // SAFETY: owned bundle, closed exactly once.
+        unsafe { sys::ures_close(self.0) }
+    }
+}
+
+/// `ures_openAvailableLocales(bundle)` drained with `uenum_next`.
+pub fn res_locales(path: Option<&[u8]>) -> Result<Vec<Vec<u8>>, UErrorCode> {
+    let p = path.map(cstr);
+    let pp = p.as_ref().map_or(std::ptr::null(), |c| c.as_ptr());
+    let mut st = U_ZERO_ERROR;
+    // SAFETY: enumeration owned and closed here.
+    unsafe {
+        let e = sys::ures_openAvailableLocales(pp, &mut st);
+        if st > 0 || e.is_null() {
+            return Err(st.max(U_MISSING_RESOURCE_ERROR));
+        }
+        let mut out = Vec::new();
+        loop {
+            let mut n = 0;
+            let s = sys::uenum_next(e, &mut n, &mut st);
+            if s.is_null() || st > 0 {
+                break;
+            }
+            out.push(static_cstr(s));
+        }
+        sys::uenum_close(e);
+        st_ok(out, st)
     }
 }

@@ -582,6 +582,9 @@ pub fn registry() -> Registry {
     add(b"__msgfmt", intl::msgfmt);
     add(b"__brk", intl::brk);
     add(b"__tz", intl::tz);
+    add(b"__cal", intl::cal);
+    add(b"__rb", intl::rb);
+    add(b"__datefmt_cal", intl::datefmt_cal);
     add(b"number_format", string::number_format);
     add(b"version_compare", string::version_compare);
     add(b"openssl_x509_parse", openssl::openssl_x509_parse);

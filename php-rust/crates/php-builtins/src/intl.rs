@@ -15,7 +15,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use php_runtime::Ctx;
-use php_types::icuio::{self, Brk, BrkSpec, Coll, DateFmt, MsgArg, MsgFmt, Spoof, LocPart, NumArg, NumFmt, Trans, UErrorCode};
+use php_types::icuio::{self, Brk, BrkSpec, Cal, Coll, Res, ResVal, DateFmt, MsgArg, MsgFmt, Spoof, LocPart, NumArg, NumFmt, Trans, UErrorCode};
 use php_types::{convert, PhpArray, PhpError, PhpStr, Zval};
 
 enum Native {
@@ -25,6 +25,8 @@ enum Native {
     Date(DateFmt),
     Spoof(Spoof),
     Msg(MsgFmt),
+    Cal(Cal),
+    Res(Res),
 }
 
 thread_local! {
@@ -223,6 +225,7 @@ pub fn intl_clone(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
         Some(Native::Date(d)) => d.try_clone().map(Native::Date),
         Some(Native::Spoof(d)) => d.try_clone().map(Native::Spoof),
         Some(Native::Msg(d)) => d.try_clone().map(Native::Msg),
+        Some(Native::Cal(d)) => d.try_clone().map(Native::Cal),
         // Collator is uncloneable in PHP (the prelude never asks).
         _ => Err(icuio::U_ILLEGAL_ARGUMENT_ERROR),
     });
@@ -990,6 +993,236 @@ pub fn tz(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
             icuio::tz_str(sub, &id, n, &region)
                 .map(|(s, f, st)| list(vec![str_z(s), Zval::Long(f as i64), Zval::Long(st as i64)]))
         }
+    };
+    Ok(ok_or_false(r))
+}
+
+// ------------------------------ IntlCalendar ------------------------------
+
+fn with_cal<R>(h: i64, f: impl FnOnce(&mut Cal) -> Result<R, UErrorCode>) -> Result<R, UErrorCode> {
+    TABLE.with(|t| match t.borrow_mut().get_mut(&h) {
+        Some(Native::Cal(n)) => f(n),
+        _ => Err(icuio::U_ILLEGAL_ARGUMENT_ERROR),
+    })
+}
+/// `__cal($op, $h, $a, $b, $c, $d)`: 0 open($a zone, $b locale) → handle
+/// | 0; 1 field($a op, $b field, $c value, $d millis) → int (see
+/// Cal::field); 2 getMillis; 3 setMillis($a); 4 attribute($a); 5 set
+/// attribute($a, $b); 6 query($a op, $b value, $c millis); 7
+/// equivalentTo($a other handle); 8 type; 9 locale($a type); 10 zone ID;
+/// 11 setTimeZone($a); 12/13 get/set Gregorian change; 14 now; 15
+/// available locales; 16 keyword values($a key, $b locale, $c common).
+/// ICU failures: false with the status in `__intl_status()`.
+pub fn cal(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let op = arg_long(args, ctx, 0);
+    let h = arg_long(args, ctx, 1);
+    let int = |i: usize, ctx: &mut Ctx| arg_long(args, ctx, i + 2) as i32;
+    let dbl = |i: usize| args.get(i + 2).map(convert::to_double).unwrap_or(0.0);
+    let r: Result<Zval, UErrorCode> = match op {
+        0 => {
+            let loc = arg_bytes(args, ctx, 3);
+            return Ok(handle_or_zero(u16_arg(args, ctx, 2).and_then(|tz| Cal::open(&tz, &loc)).map(Native::Cal)));
+        }
+        1 => {
+            let (o, f, v, ms) = (int(0, ctx), int(1, ctx), int(2, ctx), dbl(3));
+            with_cal(h, |c| c.field(o, f, v, ms)).map(Zval::Long)
+        }
+        2 => with_cal(h, |c| c.millis()).map(Zval::Double),
+        3 => {
+            let ms = dbl(0);
+            with_cal(h, |c| c.set_millis(ms)).map(|_| Zval::Bool(true))
+        }
+        4 => {
+            let a = int(0, ctx);
+            with_cal(h, |c| Ok(Zval::Long(c.attr(a) as i64)))
+        }
+        5 => {
+            let (a, v) = (int(0, ctx), int(1, ctx));
+            with_cal(h, |c| Ok(c.set_attr(a, v))).map(|_| Zval::Bool(true))
+        }
+        6 => {
+            let (o, v, ms) = (int(0, ctx), int(1, ctx), dbl(2));
+            with_cal(h, |c| c.query(o, v, ms)).map(Zval::Long)
+        }
+        7 => {
+            let other = arg_long(args, ctx, 2);
+            TABLE.with(|t| {
+                let t = t.borrow();
+                match (t.get(&h), t.get(&other)) {
+                    (Some(Native::Cal(a)), Some(Native::Cal(b))) => Ok(Zval::Bool(a.equivalent(b.ptr()))),
+                    _ => Err(icuio::U_ILLEGAL_ARGUMENT_ERROR),
+                }
+            })
+        }
+        8 => with_cal(h, |c| Ok(str_z(c.cal_type()))),
+        9 => {
+            let ty = int(0, ctx);
+            with_cal(h, |c| c.locale(ty)).map(str_z)
+        }
+        10 => with_cal(h, |c| c.tz_id()).map(str_z),
+        11 => u16_arg(args, ctx, 2).and_then(|id| with_cal(h, |c| c.set_tz(&id))).map(|_| Zval::Bool(true)),
+        12 => with_cal(h, |c| c.gregorian_change()).map(Zval::Double),
+        13 => {
+            let ms = dbl(0);
+            with_cal(h, |c| c.set_gregorian_change(ms)).map(|_| Zval::Bool(true))
+        }
+        14 => Ok(Zval::Double(icuio::cal_now())),
+        15 => Ok(list(icuio::cal_available().into_iter().map(str_z).collect())),
+        _ => {
+            let (k, l) = (arg_bytes(args, ctx, 2), arg_bytes(args, ctx, 3));
+            let common = args.get(4).is_some_and(convert::is_true_silent);
+            icuio::cal_keyword_values(&k, &l, common).map(|v| list(v.into_iter().map(str_z).collect()))
+        }
+    };
+    Ok(ok_or_false(r))
+}
+
+/// `__datefmt_cal($op, $h, $a, $b)`: 0 clone of the formatter's calendar →
+/// handle | 0; 1 adopt calendar handle $a; 2 parse text $a from position $b
+/// into the formatter's calendar → its millis; 3 the same → localtime array.
+pub fn datefmt_cal(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let op = arg_long(args, ctx, 0);
+    let h = arg_long(args, ctx, 1);
+    match op {
+        0 => Ok(handle_or_zero(with_date(h, |f| f.calendar()).map(Native::Cal))),
+        1 => {
+            let c = arg_long(args, ctx, 2);
+            let r = TABLE.with(|t| {
+                let mut t = t.borrow_mut();
+                let cal = match t.get(&c) {
+                    Some(Native::Cal(c)) => c.try_clone()?,
+                    _ => return Err(icuio::U_ILLEGAL_ARGUMENT_ERROR),
+                };
+                match t.get_mut(&h) {
+                    Some(Native::Date(f)) => {
+                        f.adopt_calendar(&cal);
+                        Ok(Zval::Bool(true))
+                    }
+                    _ => Err(icuio::U_ILLEGAL_ARGUMENT_ERROR),
+                }
+            });
+            Ok(ok_or_false(r))
+        }
+        _ => {
+            let mut pos = arg_long(args, ctx, 3) as i32;
+            let r = u16_arg(args, ctx, 2).and_then(|t| {
+                with_date(h, |f| {
+                    f.parse_calendar(&t, &mut pos)?;
+                    f.calendar()
+                })
+            });
+            POS.with(|p| p.set(pos as i64));
+            let r = r.and_then(|mut c| {
+                if op == 2 {
+                    return c.millis().map(Zval::Double);
+                }
+                let mut g = |f: i32| c.field(0, f, 0, 0.0);
+                let mut a = PhpArray::new();
+                for (k, f, d) in [(&b"tm_sec"[..], 13, 0), (b"tm_min", 12, 0), (b"tm_hour", 11, 0), (b"tm_year", 1, 1900),
+                    (b"tm_mday", 5, 0), (b"tm_wday", 7, 1), (b"tm_yday", 6, 0), (b"tm_mon", 2, 0)] {
+                    a.insert(php_types::Key::from_bytes(k), Zval::Long(g(f)? - d));
+                }
+                let dst = c.query(0, 0, 0.0)?;
+                a.insert(php_types::Key::from_bytes(b"tm_isdst"), Zval::Long(dst));
+                Ok(Zval::Array(std::rc::Rc::new(a)))
+            });
+            Ok(ok_or_false(r))
+        }
+    }
+}
+
+// ----------------------------- ResourceBundle -----------------------------
+
+fn opt_bytes(args: &[Zval], ctx: &mut Ctx, i: usize) -> Option<Vec<u8>> {
+    match args.get(i).map(|v| v.deref_clone()) {
+        None | Some(Zval::Null) => None,
+        _ => Some(arg_bytes(args, ctx, i)),
+    }
+}
+/// `[status, type, value]`: type 0 a leaf value, 1 a nested bundle handle,
+/// 2 an unknown resource type, 3 a failed read (value = the ICU status).
+fn res_entry(r: Res, st: UErrorCode, st_in: UErrorCode) -> Zval {
+    let (ty, v) = match r.value(st_in) {
+        Ok(ResVal::Str(b)) | Ok(ResVal::Bin(b)) => (0, str_z(b)),
+        Ok(ResVal::Int(i)) => (0, Zval::Long(i as i64)),
+        Ok(ResVal::Ints(v)) => (0, list(v.into_iter().map(|i| Zval::Long(i as i64)).collect())),
+        Ok(ResVal::Nested) => (1, Zval::Long(insert(Native::Res(r)))),
+        Ok(ResVal::Unknown) => (2, Zval::Null),
+        // ext/intl names the getter that failed.
+        Err(e) => {
+            let what: &[u8] = match r.kind() {
+                1 => b"binary",
+                7 => b"integer",
+                14 => b"vector",
+                _ => b"string",
+            };
+            (3, list(vec![Zval::Long(e as i64), str_z(what.to_vec())]))
+        }
+    };
+    list(vec![Zval::Long(st as i64), Zval::Long(ty), v])
+}
+/// `__rb($op, $h, ...)`: 0 open($a path|null, $b locale, $c fallback) →
+/// [handle, status, actual locale]; 1 size; 2 fetch($a key|index) →
+/// res_entry; 3 iterate($a index, $b incoming status) →
+/// [key|null, res_entry]; 4 available locales($a path|null); 5 is a
+/// table. ICU failures: false with the status in `__intl_status()`.
+pub fn rb(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let op = arg_long(args, ctx, 0);
+    let h = arg_long(args, ctx, 1);
+    let with = |f: &mut dyn FnMut(&Res) -> Result<Zval, UErrorCode>| {
+        TABLE.with(|t| match t.borrow().get(&h) {
+            Some(Native::Res(r)) => f(r),
+            _ => Err(icuio::U_ILLEGAL_ARGUMENT_ERROR),
+        })
+    };
+    // Child lookups return the child out of the table borrow (a nested
+    // bundle is inserted into the table afterwards).
+    let child = |f: &mut dyn FnMut(&Res) -> Result<(Res, UErrorCode, Zval), UErrorCode>| {
+        TABLE.with(|t| match t.borrow().get(&h) {
+            Some(Native::Res(r)) => f(r),
+            _ => Err(icuio::U_ILLEGAL_ARGUMENT_ERROR),
+        })
+    };
+    let r: Result<Zval, UErrorCode> = match op {
+        0 => {
+            let path = opt_bytes(args, ctx, 2);
+            let loc = arg_bytes(args, ctx, 3);
+            let fb = args.get(4).is_some_and(convert::is_true_silent);
+            Res::open(path.as_deref(), &loc, fb).map(|(r, st)| {
+                let l = r.actual_locale().map(str_z).unwrap_or(Zval::Null);
+                list(vec![Zval::Long(insert(Native::Res(r))), Zval::Long(st as i64), l])
+            })
+        }
+        1 => with(&mut |r| Ok(Zval::Long(r.size() as i64))),
+        2 => {
+            let key = args.get(2).map(|v| v.deref_clone()).unwrap_or(Zval::Null);
+            let kb = if let Zval::Long(_) = key { None } else { Some(arg_bytes(args, ctx, 2)) };
+            child(&mut |r| {
+                let (c, st) = match (&key, &kb) {
+                    (Zval::Long(i), _) => r.by_index(*i as i32)?,
+                    (_, Some(k)) => r.by_key(k)?,
+                    _ => return Err(icuio::U_ILLEGAL_ARGUMENT_ERROR),
+                };
+                Ok((c, st, Zval::Null))
+            })
+            .map(|(c, st, _)| res_entry(c, st, st))
+        }
+        3 => {
+            let i = arg_long(args, ctx, 2) as i32;
+            let st_in = arg_long(args, ctx, 3) as UErrorCode;
+            child(&mut |r| {
+                let table = r.kind() == 2;
+                let (c, _) = r.by_index(i)?;
+                let k = if table { str_z(c.key()) } else { Zval::Null };
+                Ok((c, 0, k))
+            })
+            .map(|(c, _, k)| list(vec![k, res_entry(c, 0, st_in)]))
+        }
+        4 => {
+            let path = opt_bytes(args, ctx, 2);
+            icuio::res_locales(path.as_deref()).map(|v| list(v.into_iter().map(str_z).collect()))
+        }
+        _ => with(&mut |r| Ok(Zval::Bool(r.kind() == 2))),
     };
     Ok(ok_or_false(r))
 }

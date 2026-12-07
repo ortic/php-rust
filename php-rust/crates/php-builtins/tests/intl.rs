@@ -948,3 +948,223 @@ U Object
 
 "##);
 }
+
+#[test]
+fn intl_calendar() {
+    let out = run(r#"
+date_default_timezone_set('UTC'); ini_set('intl.default_locale', 'en_US');
+$c = IntlCalendar::createInstance('America/New_York', 'en_US');
+echo get_class($c), '|', $c->getType(), '|', $c->getTimeZone()->getID(), '|', $c->getFirstDayOfWeek(), "\n";
+$c->setTime(1700000000000.0);
+echo $c->get(IntlCalendar::FIELD_YEAR), '-', $c->get(2), '-', $c->get(5), ' ', $c->get(11), '|', $c->get(15), '|', var_export($c->inDaylightTime(), true), "\n";
+$c->add(IntlCalendar::FIELD_MONTH, 3); $c->roll(5, 20); echo $c->getTime(), '|', $c->get(5), "\n";
+$c->setDate(2024, 1, 29); $c->setDateTime(2020, 5, 6, 7, 8); echo $c->getTime(), '|', $c->getActualMaximum(5), '|', $c->getMaximum(5), "\n";
+$c->clear(14); echo var_export($c->isSet(14), true), '|'; $c->clear(); echo $c->getTime(), "\n";
+$d = IntlCalendar::createInstance('UTC'); $d->setTime(0.0); $e = clone $d; $e->add(13, 1);
+echo var_export([$d->before($e), $d->after($e), $d->equals($e), $d->isEquivalentTo($e), $d == $e], true), "\n";
+echo $d->fieldDifference(86400000.0 * 40, IntlCalendar::FIELD_MONTH), '|', $d->getTime(), '|', var_export($d->isWeekend(), true), '|', $d->getDayOfWeekType(1), "\n";
+$d->setLenient(false); $d->set(2, 20); var_dump($d->get(1)); echo $d->getErrorMessage(), "\n"; $d->setLenient(true);
+$d->setTimeZone(new DateTimeZone('+02:00')); echo $d->getTimeZone()->getID(), '|', $d->toDateTime()->format('c e'), "\n";
+$f = IntlCalendar::fromDateTime(new DateTime('2024-03-05 14:07:09.5', new DateTimeZone('Asia/Kolkata')), 'de_DE');
+echo $f->getTime(), '|', $f->getTimeZone()->getID(), '|', $f->getLocale(1), '|', $f->getFirstDayOfWeek(), "\n";
+$j = IntlCalendar::createInstance('UTC', 'ja_JP@calendar=japanese'); $j->setTime(1700000000000.0);
+echo get_class($j), '|', $j->getType(), '|', $j->get(0), '|', $j->get(1), "\n";
+foreach (['get(99)' => fn() => $c->get(99), 'dow' => fn() => $c->setFirstDayOfWeek(9), 'tz' => fn() => $c->setTimeZone('Bad/Zone'),
+          'ctor' => fn() => new IntlCalendar(), 'proc' => fn() => intlcal_get($c, -1)] as $k => $fn) {
+    try { $fn(); } catch (Throwable $x) { echo $k, ': ', get_class($x), ': ', $x->getMessage(), "\n"; }
+}
+$g = IntlGregorianCalendar::createFromDateTime(2024, 1, 29, 12, 0, 0);
+echo $g->getTime(), '|', var_export([$g->isLeapYear(2024), $g->isLeapYear(1900)], true), '|', $g->getGregorianChange(), "\n";
+$g2 = new IntlGregorianCalendar('UTC', 'fr_FR'); echo $g2->getTimeZone()->getID(), '|', $g2->getLocale(1), "\n";
+print_r($j); var_dump((array)$j);
+$df = new IntlDateFormatter('en_US', 0, 0, 'America/New_York', null, 'yyyy-MM-dd HH:mm:ss zzzz G');
+echo get_class($df->getCalendarObject()), '|', $df->getTimeZone()->getID(), '|', $df->format($j), "\n";
+echo IntlDateFormatter::formatObject($j, 'yyyy G zzzz', 'en_US'), "\n";
+$df->setCalendar($j); var_dump($df->getCalendar()); echo $df->getTimeZoneId(), '|', $df->format(0), "\n";
+$p = new IntlDateFormatter('en_US', -1, -1, 'UTC', 1, 'yyyy-MM-dd HH:mm:ss.SSS');
+echo $p->parseToCalendar('2024-03-05 10:20:30.250'), '|', $p->getCalendarObject()->getTime(), "\n";
+print_r($p->localtime('2024-03-05 10:20:30.000')); var_dump($p->localtime('nope'), $p->getErrorMessage());
+"#);
+    assert_eq!(out, r#"IntlGregorianCalendar|gregorian|America/New_York|1
+2023-10-14 17|-18000000|false
+1707171200000|5
+1591441700000|30|31
+false|18000000
+array (
+  0 => true,
+  1 => false,
+  2 => false,
+  3 => true,
+  4 => true,
+)
+1|2678400000|true|1
+bool(false)
+IntlCalendar::get(): Call to ICU method has failed: U_ILLEGAL_ARGUMENT_ERROR
+GMT+02:00|1971-09-01T00:00:00+02:00 +02:00
+1709627829000|Asia/Kolkata|de_DE|2
+IntlCalendar|japanese|236|5
+get(99): ValueError: IntlCalendar::get(): Argument #1 ($field) must be a valid field
+dow: ValueError: IntlCalendar::setFirstDayOfWeek(): Argument #1 ($dayOfWeek) must be a valid day of the week
+tz: IntlException: IntlCalendar::setTimeZone(): No such time zone: "Bad/Zone"
+ctor: Error: Call to private IntlCalendar::__construct() from global scope
+proc: ValueError: intlcal_get(): Argument #2 ($field) must be a valid field
+1709208000000|array (
+  0 => true,
+  1 => false,
+)|-12219292800000
+UTC|fr_FR
+IntlCalendar Object
+(
+    [valid] => 1
+    [type] => japanese
+    [timeZone] => Array
+        (
+            [valid] => 1
+            [id] => UTC
+            [rawOffset] => 0
+            [currentOffset] => 0
+        )
+
+    [locale] => ja_JP
+    [fields] => Array
+        (
+            [era] => 236
+            [year] => 5
+            [month] => 10
+            [week of year] => 46
+            [week of month] => 3
+            [day of year] => 318
+            [day of month] => 14
+            [day of week] => 3
+            [day of week in month] => 2
+            [AM/PM] => 1
+            [hour] => 10
+            [hour of day] => 22
+            [minute] => 13
+            [second] => 20
+            [millisecond] => 0
+            [zone offset] => 0
+            [DST offset] => 0
+            [year for week of year] => 2023
+            [localized day of week] => 3
+            [extended year] => 2023
+            [julian day] => 2460263
+            [milliseconds in day] => 80000000
+            [is leap month] => 0
+        )
+
+)
+array(0) {
+}
+IntlGregorianCalendar|America/New_York|2023-11-14 17:13:20 Eastern Standard Time AD
+0005 Reiwa Coordinated Universal Time
+bool(false)
+UTC|0045-01-01 00:00:00 Coordinated Universal Time Shōwa
+1709634030|1709634030250
+Array
+(
+    [tm_sec] => 30
+    [tm_min] => 20
+    [tm_hour] => 10
+    [tm_year] => 124
+    [tm_mday] => 5
+    [tm_wday] => 2
+    [tm_yday] => 65
+    [tm_mon] => 2
+    [tm_isdst] => 0
+)
+bool(false)
+string(66) "IntlDateFormatter::localtime(): Date parsing failed: U_PARSE_ERROR"
+"#);
+}
+
+#[test]
+fn resource_bundle() {
+    let out = run(r#"
+ini_set('intl.default_locale', 'en_US');
+$b = new ResourceBundle('de_CH', null);
+var_dump(count($b), $b->get('Version'), $b['Version']);
+$de = new ResourceBundle('de', null); $cal = $de['calendar']['gregorian']['monthNames']['format']['wide'];
+var_dump(get_class($cal), count($cal), $cal[0], $cal->get(11), $cal[12], $cal->getErrorMessage());
+var_dump($b->get('nonexistent'), $b->getErrorCode(), $b->getErrorMessage());
+foreach ($b as $k => $v) { echo $k, ':', is_object($v) ? get_class($v) : var_export($v, true), "\n"; }
+foreach ($cal as $k => $v) { echo "$k=$v "; } echo "\n";
+$x = new ResourceBundle('de_CH', null, false); var_dump($x->get('Version'), $x->getErrorMessage(), get_class($x->get('calendar')));
+var_dump($de->get('Version', false), $de->getErrorMessage());
+$sup = new ResourceBundle('supplementalData', 'ICUDATA', false); var_dump($sup['weekData']['001'], $sup['codeMappings'][0][0]);
+var_dump((new ResourceBundle('', 'ICUDATA-curr'))['Currencies']['USD'][1]);
+$l = ResourceBundle::getLocales(''); var_dump(count($l) > 100, in_array('de_CH', $l), resourcebundle_locales('/nonexistent'), intl_get_error_message());
+var_dump(resourcebundle_create('xx', '/nonexistent/dir'), intl_get_error_message(), resourcebundle_get($cal, 3), resourcebundle_count($cal));
+function inner($c) { $c['nope']; return $c->getErrorMessage(); } var_dump(inner($de['calendar']));
+foreach ([fn() => $cal[''], fn() => $cal[true], fn() => $cal->get(''), fn() => isset($cal[1]), fn() => $cal['a'] = 1, fn() => clone $cal,
+          fn() => serialize($cal), fn() => new ResourceBundle('xx', '/nonexistent/dir')] as $f) {
+    try { var_dump($f()); } catch (Throwable $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; }
+}
+var_dump($cal, (array)$cal, json_encode($cal), $cal[50] ?? 'dflt', get_class($cal->getIterator()));
+"#);
+    assert_eq!(out, r#"int(6)
+string(2) "48"
+string(2) "48"
+string(14) "ResourceBundle"
+int(12)
+string(6) "Januar"
+string(8) "Dezember"
+NULL
+string(65) "main(): Cannot load resource element 12: U_MISSING_RESOURCE_ERROR"
+NULL
+int(2)
+string(91) "ResourceBundle::get(): Cannot load resource element 'nonexistent': U_MISSING_RESOURCE_ERROR"
+ExemplarCharacters:false
+ExemplarCharactersNumbers:false
+NumberElements:ResourceBundle
+calendar:ResourceBundle
+fields:ResourceBundle
+parse:ResourceBundle
+0= 1= 2= 3= 4= 5= 6= 7= 8= 9= 10= 11= 
+NULL
+string(87) "ResourceBundle::get(): Cannot load resource element 'Version': U_MISSING_RESOURCE_ERROR"
+string(14) "ResourceBundle"
+NULL
+string(109) "ResourceBundle::get(): Cannot load element 'Version' without fallback from to (null): U_USING_DEFAULT_WARNING"
+array(6) {
+  [0]=>
+  int(2)
+  [1]=>
+  int(1)
+  [2]=>
+  int(7)
+  [3]=>
+  int(0)
+  [4]=>
+  int(1)
+  [5]=>
+  int(86400000)
+}
+string(2) "AA"
+string(3) "USD"
+bool(true)
+bool(true)
+bool(false)
+string(77) "resourcebundle_locales(): Cannot fetch locales list: U_MISSING_RESOURCE_ERROR"
+NULL
+string(85) "resourcebundle_create(): Cannot load libICU resource bundle: U_MISSING_RESOURCE_ERROR"
+string(5) "April"
+int(12)
+string(70) "inner(): Cannot load resource element 'nope': U_MISSING_RESOURCE_ERROR"
+ValueError: Offset must not be empty
+TypeError: Cannot access offset of type bool on ResourceBundle
+ValueError: ResourceBundle::get(): Argument #1 ($index) must not be empty
+Error: Cannot use object of type ResourceBundle as array
+Error: Cannot use object of type ResourceBundle as array
+Error: Trying to clone an uncloneable object of class ResourceBundle
+Exception: Serialization of 'ResourceBundle' is not allowed
+IntlException: ResourceBundle::__construct(): Cannot load libICU resource bundle
+object(ResourceBundle)#3 (0) {
+}
+array(0) {
+}
+string(2) "{}"
+string(4) "dflt"
+string(16) "InternalIterator"
+"#);
+}

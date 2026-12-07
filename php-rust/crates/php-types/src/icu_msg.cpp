@@ -11,6 +11,7 @@
 #include <unicode/messagepattern.h>
 #include <unicode/msgfmt.h>
 #include <unicode/rbbi.h>
+#include <unicode/gregocal.h>
 #include <unicode/strenum.h>
 #include <unicode/locid.h>
 #include <unicode/timezone.h>
@@ -302,6 +303,12 @@ int32_t phpr_tz_enum(int32_t kind, const char *region, int32_t offset, int32_t t
         pos += s->length() + 1;
     }
     return pos <= cap ? pos : -pos;
+}
+
+// IntlGregorianCalendar::isLeapYear: a UCalendar* is an icu::Calendar*.
+int32_t phpr_cal_is_leap(void *cal, int32_t year) {
+    auto *g = dynamic_cast<GregorianCalendar *>(reinterpret_cast<Calendar *>(cal));
+    return g != nullptr && g->isLeapYear(year) ? 1 : 0;
 }
 
 } // extern "C"
