@@ -104,6 +104,14 @@ const CORPUS: &[&str] = &[
     r#"foreach (['2017-07-12 10:00 CET', '2017-07-12 10:00 cest', '2017-07-12 10:00 (PDT)', '2017-01-12 10:00 America/New_York', '2017-07-12 10:00 GMT-0330', '2017-05-12 23:11:00 GMT+2', '2017-07-12 Europe/Paris +1 day'] as $s) { $d = new DateTime($s); echo $d->format('c e T I'), ' ', strtotime($s), "\n"; } $z = new DateTimeZone('est'); echo $z->getName(), ' ', $z->getOffset(new DateTime('@0')), "\n";"#,
     // defined()/constant() accept one leading namespace separator
     r#"const _K = 3; var_dump(defined('\PHP_VERSION'), defined('\_K'), defined('\\'), constant('\PHP_EOL') === PHP_EOL, constant('\_K'));"#,
+    // #[\Deprecated] on functions, methods and closures: E_USER_DEPRECATED at the caller's line
+    r#"set_error_handler(function ($n, $m, $f, $l) { echo "$n $m @$l\n"; return true; });
+    #[\Deprecated] function a() { echo "a\n"; }
+    #[\Deprecated("use b2", since: "1.2")] function b() {}
+    #[\Deprecated(message: "")] function e() {}
+    class K { #[\Deprecated(since: "x")] public function m() { return function () { return #[\Deprecated] function () {}; }; } }
+    a(); b(); e();
+    $c = (new K)->m(); $c()(); function h() { (#[\Deprecated] function () {})(); } h();"#,
 ];
 
 fn oracle_path() -> Option<String> {

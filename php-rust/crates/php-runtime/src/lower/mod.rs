@@ -37,7 +37,7 @@ use crate::hir::{
 mod stmt;
 mod class;
 mod curl_consts;
-mod intl_consts; mod clone_assign;
+mod intl_consts; mod clone_assign; mod deprecated_attr;
 mod expr;
 mod var_dyn;
 

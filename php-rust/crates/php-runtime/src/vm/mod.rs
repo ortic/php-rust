@@ -81,7 +81,7 @@ mod dom;
 pub mod cli_stream;
 mod exceptions;
 mod arg_slot; mod lazy_access; mod proc_env; mod class_fp; mod field_plain; mod gc_probe; mod hint_memo; mod hot; mod ic_scoped; mod seed_index; mod aa_through;
-mod preg_args; mod openssl_out; mod highlight; mod unset_dyn; mod hidden_methods;
+mod preg_args; mod openssl_out; mod highlight; mod unset_dyn; mod deprecated_attr; mod hidden_methods;
 mod null_arg; // S-194 C4, N2, P1, T1, B2, C3b
 pub(crate) mod builtin_fast;
 pub(crate) mod call_bind;
@@ -756,6 +756,7 @@ pub fn vm_new<'m>(
         error_handlers: Vec::new(),
         in_error_handler: false,
         final_flush: false,
+        diag_from_caller: None,
         suppress_depth: 0,
         suppress_marks: Vec::new(),
         silence_saved: Vec::new(),
@@ -3218,6 +3219,8 @@ pub struct Vm<'m> {
     /// user error handler. Load-bearing guard in [`Vm::raise_diagnostic`].
     /// WP-77.6.5.2.3: Made pub for worker-pool integration (php-server).
     pub final_flush: bool,
+    /// While frame N is on top, attribute its diagnostics to its caller (`#[\Deprecated]` prologue, vm/deprecated_attr.rs).
+    pub(crate) diag_from_caller: Option<usize>,
     /// `@` error-suppression nesting depth (step 48). The silencing itself
     /// happens through `error_level` (Zend's BEGIN_SILENCE masks
     /// EG(error_reporting) with E_FATAL_ERRORS = 4437); the depth only tracks
@@ -5918,7 +5921,8 @@ impl<'m> Vm<'m> {
                 .unwrap_or(false)
                 || f.func.file.as_ref() == b"prelude"
         };
-        let mut fi = self.frames.len() - 1;
+        let top = self.frames.len() - 1;
+        let mut fi = if top > 0 && self.diag_from_caller == Some(top) { top - 1 } else { top };
         while fi > 0 && is_prelude(&self.frames[fi]) {
             fi -= 1;
         }
@@ -14965,6 +14969,7 @@ host_builtins! {
     b"__highlight" => vm.ho_highlight(args),
     b"__unset_var" => vm.ho_unset_var(args),
     b"__var_dyn_quiet" => vm.ho_var_dyn_quiet(args),
+    b"__deprecated_fn" => vm.ho_deprecated_fn(args),
     b"__static_prop_quiet" => vm.ho_static_prop_quiet(args),
     b"token_name" => vm.ho_token_name(args),
     b"array_map" => vm.ho_array_map(args),

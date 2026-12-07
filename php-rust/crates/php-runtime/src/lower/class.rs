@@ -1682,7 +1682,7 @@ impl<'f> Lowerer<'f> {
         self.cur_function = saved_fn;
         let is_generator = std::mem::replace(&mut self.fn_saw_yield, saved_saw_yield);
 
-        let (params, body, promoted) = inner?;
+        let (params, mut body, promoted) = inner?;
         // Surface the promoted properties to the class (declared at the
         // constructor's position among members → correct dump order).
         for p in promoted {
@@ -1717,7 +1717,7 @@ impl<'f> Lowerer<'f> {
             .as_ref()
             .and_then(|r| lower_reflect_type(self, &r.hint));
         let _ = class_line;
-        let attributes = self.lower_attributes(&method.attribute_lists, line)?;
+        let attributes = self.lower_fn_attributes(&method.attribute_lists, (!is_generator && matches!(method.body, MethodBody::Concrete(_))).then_some(&mut body), &name, true, line)?;
         let file = self.unit_file();
         Ok(MethodDecl {
             visibility,
@@ -1775,7 +1775,7 @@ impl<'f> Lowerer<'f> {
         self.cur_class = saved_cls;
         let is_generator = std::mem::replace(&mut self.fn_saw_yield, saved_saw_yield);
 
-        let (params, body) = inner?;
+        let (params, mut body) = inner?;
         validate_goto(&body)?; // step 45: function-scoped goto/label check
         let ret_hint = func
             .return_type_hint
@@ -1785,7 +1785,7 @@ impl<'f> Lowerer<'f> {
             .return_type_hint
             .as_ref()
             .and_then(|r| lower_reflect_type(self, &r.hint));
-        let attributes = self.lower_attributes(&func.attribute_lists, line)?;
+        let attributes = self.lower_fn_attributes(&func.attribute_lists, (!is_generator).then_some(&mut body), &name, false, line)?;
         let file = self.unit_file();
         Ok(FnDecl {
             name,
@@ -1982,7 +1982,7 @@ impl<'f> Lowerer<'f> {
         self.cur_function = saved_fn;
         let is_generator = std::mem::replace(&mut self.fn_saw_yield, saved_saw_yield);
 
-        let (params, captures, body) = inner?;
+        let (params, captures, mut body) = inner?;
         validate_goto(&body)?; // step 45: function-scoped goto/label check
         let ret_hint = closure
             .return_type_hint
@@ -1992,7 +1992,7 @@ impl<'f> Lowerer<'f> {
             .return_type_hint
             .as_ref()
             .and_then(|r| lower_reflect_type(self, &r.hint));
-        let attributes = self.lower_attributes(&closure.attribute_lists, line)?;
+        let attributes = self.lower_fn_attributes(&closure.attribute_lists, (!is_generator).then_some(&mut body), &cname, true, line)?;
         let fn_idx =
             self.push_closure(cname, params, body, local_scope.slots, by_ref, ret_hint, ret_reflect_type, is_generator, attributes, line);
         self.closures[fn_idx].end_line = self.line_of_end(closure.span());
