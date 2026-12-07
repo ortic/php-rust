@@ -88,6 +88,8 @@ const CORPUS: &[&str] = &[
     r#"preg_match_all('/\B@(\w+)([ \t]*)(\( ( [\S\s]*? ) \))?/x', "@foreach (\$a as \$b) @if(\$c)", $m); echo json_encode($m); preg_match_all('/[# ]+/x', 'a #b', $m); echo json_encode($m);"#,
     // named groups + numbered/relative subroutine calls (Blade component tags)
     r#"var_dump(preg_match('/(?<n>a)(\((?:(?>[^()]+)|(?-1))*\))(x)?/', 'a(b(c)d)', $m)); echo json_encode($m); var_dump(preg_match('/(?<n>a)(\((?:[^()]|(?2))*\))/', 'a(())', $m)); echo json_encode($m);"#,
+    // byte $offset into a non-/u subject with high bytes (Carbon isoFormat \G walk)
+    r#"var_dump(preg_match('/\G(M|D)/', "年M月D日", $m, PREG_OFFSET_CAPTURE, 7)); var_dump($m); var_dump(preg_match_all('/a*/', "\xe9aaab", $m, PREG_OFFSET_CAPTURE, 1)); var_dump($m); var_dump(preg_match_all('/a/', 'aa', $m, 0, 9), $m, preg_last_error());"#,
 ];
 
 fn oracle_path() -> Option<String> {

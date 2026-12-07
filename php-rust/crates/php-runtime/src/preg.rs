@@ -11,7 +11,9 @@
 
 use regex::RegexBuilder;
 mod clamp;
+mod offset;
 mod syntax;
+pub use offset::{latin1_view_offset, start_offset};
 use syntax::{opens_capture, parse_call, x_class_literals};
 use clamp::{asciify_class_escapes, clamp_negated_classes};
 use std::rc::Rc;

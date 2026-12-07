@@ -1850,3 +1850,13 @@ IntlDateFormatter::parseToCalendar(): Argument #2 ($offset) must be of type int,
 bool(false)
 "#);
 }
+
+#[test]
+fn mb_title_case_uses_icu_titlecase() {
+    // MB_CASE_TITLE / mb_ucfirst use the titlecase mapping (ICU), not
+    // uppercase: digraphs ǅ, SpecialCasing (ﬁ → Fi) unless *_SIMPLE.
+    let out = run(r#"
+echo mb_convert_case("ǆungla ǉa ﬁsh ßa ŉx", MB_CASE_TITLE), '|', mb_convert_case("ǆa ﬁ ß", MB_CASE_TITLE_SIMPLE), '|', mb_ucfirst("ǆa"), mb_ucfirst("ﬁa"), "\n";
+"#);
+    assert_eq!(out, "ǅungla ǈa Fish Ssa ʼNx|ǅa ﬁ ß|ǅaFia\n");
+}

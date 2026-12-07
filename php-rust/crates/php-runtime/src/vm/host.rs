@@ -4092,20 +4092,14 @@ impl<'m> super::Vm<'m> {
         };
         // 5th arg `$offset`: byte offset to start matching at (negative counts
         // from the end). The whole subject stays visible so `^`/lookbehind anchor
-        // to the true start; an out-of-range offset just yields no match.
+        // to the true start; past the end is `false` + PREG_INTERNAL_ERROR.
         let off = match args.get(4) {
             Some(a) => convert::to_long_cast(&a.deref_clone(), &mut self.diags),
             None => 0,
         };
-        let start = if off < 0 {
-            // A negative offset counts from the end and clamps to the start.
-            (subject.len() as i64 + off).max(0) as usize
-        } else {
-            // A positive offset past the end is an error → `false` (PHP).
-            if off as usize > subject.len() {
-                return Ok((Zval::Bool(false), Zval::Null));
-            }
-            off as usize
+        let Some(start) = crate::preg::start_offset(subject, off) else {
+            crate::preg::set_last_error(1);
+            return Ok((Zval::Bool(false), Zval::Array(Rc::new(PhpArray::new()))));
         };
         let unicode = crate::preg::pattern_is_unicode(&pat);
         let Some(txt) = crate::preg::subject_text(&subject, unicode) else {
@@ -4114,6 +4108,7 @@ impl<'m> super::Vm<'m> {
         };
         let latin1 = txt.is_latin1();
         let subj = txt.as_str();
+        let start = if latin1 { crate::preg::latin1_view_offset(subject, start) } else { start };
         let (ret, matches) = match re.captures_at(subj, start) {
             Some(mut caps) => {
                 if latin1 {
@@ -4152,12 +4147,18 @@ impl<'m> super::Vm<'m> {
         };
         let latin1 = txt.is_latin1();
         let subj = txt.as_str().to_owned();
+        let off = args.get(4).map_or(0, |a| convert::to_long_cast(&a.deref_clone(), &mut self.diags));
+        let Some(start) = crate::preg::start_offset(&subject, off) else {
+            crate::preg::set_last_error(1);
+            return Ok((Zval::Bool(false), Zval::Array(Rc::new(PhpArray::new()))));
+        };
+        let start = if latin1 { crate::preg::latin1_view_offset(&subject, start) } else { start };
         let offset = flags & PREG_OFFSET_CAPTURE != 0;
         let as_null = flags & PREG_UNMATCHED_AS_NULL != 0;
         let mut count: i64 = 0;
         let outer = if flags & PREG_SET_ORDER != 0 {
             let mut outer = PhpArray::new();
-            for mut caps in re.captures_iter(&subj) {
+            for mut caps in re.captures_iter_from(&subj, start) {
                 if latin1 {
                     caps.latin1_fix(&subj);
                 }
@@ -4169,7 +4170,7 @@ impl<'m> super::Vm<'m> {
             let ngroups = re.captures_len();
             let names = re.capture_names();
             let mut cols: Vec<PhpArray> = (0..ngroups).map(|_| PhpArray::new()).collect();
-            for mut caps in re.captures_iter(&subj) {
+            for mut caps in re.captures_iter_from(&subj, start) {
                 if latin1 {
                     caps.latin1_fix(&subj);
                 }

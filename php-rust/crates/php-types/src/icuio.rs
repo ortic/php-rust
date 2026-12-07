@@ -1961,6 +1961,8 @@ mod graph;
 mod loc;
 pub use graph::{gr_count, gr_levenshtein, gr_strpos, gr_substr, GrErr};
 mod uni;
+mod case;
+pub use case::title_case;
 pub use loc::locale_keywords;
 pub use uni::{idna, norm_is_normalized, norm_normalize, norm_raw_decomposition, IdnaOut};
 use uni::IdnaInfo;

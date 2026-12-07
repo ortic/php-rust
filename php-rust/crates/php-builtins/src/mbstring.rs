@@ -259,8 +259,8 @@ pub fn mb_strtolower(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
 
 /// mb_convert_case($string, $mode[, $encoding]): UPPER(0)/LOWER(1)/TITLE(2)/
 /// FOLD(3) plus the `*_SIMPLE` aliases (4-7, mapped to the full forms — D-MB3).
-/// TITLE upper-cases the first letter of each word (boundary = a non-letter)
-/// and lower-cases the rest. An out-of-range mode is a `ValueError`.
+/// TITLE title-cases the first letter of each word (boundary = a non-letter;
+/// TITLE_SIMPLE with the 1:1 mapping) and lower-cases the rest. An out-of-range mode is a `ValueError`.
 pub fn mb_convert_case(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
     let s = arg_str(args, "mb_convert_case", ctx)?;
     let mode = convert::to_long_cast(
@@ -288,7 +288,7 @@ pub fn mb_convert_case(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
                         let mapped = if in_word {
                             c.to_lowercase().to_string()
                         } else {
-                            c.to_uppercase().to_string()
+                            php_types::icuio::title_case(c, mode == 2)
                         };
                         out.extend_from_slice(mapped.as_bytes());
                         in_word = true;
@@ -327,12 +327,12 @@ fn map_first(bytes: &[u8], f: impl Fn(char) -> String) -> Vec<u8> {
     out
 }
 
-/// mb_ucfirst($string[, $encoding]): upper-case the first code point (PHP 8.4).
+/// mb_ucfirst($string[, $encoding]): title-case the first code point (PHP 8.4).
 pub fn mb_ucfirst(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
     let s = arg_str(args, "mb_ucfirst", ctx)?;
     require_utf8(args, 1, ctx, "mb_ucfirst", 2, "encoding")?;
     Ok(Zval::Str(PhpStr::new(map_first(s.as_bytes(), |c| {
-        c.to_uppercase().to_string()
+        php_types::icuio::title_case(c, true)
     }))))
 }
 
