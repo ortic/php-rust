@@ -1813,3 +1813,40 @@ Caught (8192): ini_set(): Using a value different than 0 for intl.error_level is
 bool(true)
 "#);
 }
+
+#[test]
+fn float_cast_warning_shortest_msgfmt_calendar_parse_offset() {
+    let out = run(r#"
+foreach ([PHP_INT_MAX * 16, NAN, 1e20, -1.5e19] as $x) { var_dump($x | 0); }
+var_dump(1.5 | 0);
+$cal = IntlCalendar::createInstance('UTC');
+$cal->setTime(1336317965000.0);
+echo (new MessageFormatter('en_US', '{0,date,yyyy-MM-dd HH:mm}'))->format([$cal]), "\n";
+$fmt = new IntlDateFormatter('en_US', 0, 0, 'UTC', null, 'yyyy');
+$o = 'offset';
+try { $fmt->parseToCalendar('2026', $o); } catch (TypeError $e) { echo $e->getMessage(), "\n"; }
+$o = 9;
+var_dump($fmt->parseToCalendar('2026', $o));
+"#);
+    assert_eq!(out, r#"
+Warning: The float 1.4757395258967641E+20 is not representable as an int, cast occurred in intl.php on line 2
+int(0)
+
+Warning: The float NAN is not representable as an int, cast occurred in intl.php on line 2
+
+Deprecated: Implicit conversion from float NAN to int loses precision in intl.php on line 2
+int(0)
+
+Warning: The float 1.0E+20 is not representable as an int, cast occurred in intl.php on line 2
+int(7766279631452241920)
+
+Warning: The float -1.5E+19 is not representable as an int, cast occurred in intl.php on line 2
+int(3446744073709551616)
+
+Deprecated: Implicit conversion from float 1.5 to int loses precision in intl.php on line 3
+int(1)
+2012-05-06 15:26
+IntlDateFormatter::parseToCalendar(): Argument #2 ($offset) must be of type int, string given
+bool(false)
+"#);
+}

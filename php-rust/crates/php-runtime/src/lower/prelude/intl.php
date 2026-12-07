@@ -1211,7 +1211,23 @@ class IntlDateFormatter {
     // keep their previous values, as in ext/intl).
     public function __parseCal($fn, $op, $string, &$offset, $hasOffset) {
         $this->__reset();
-        $r = __datefmt_cal($op, $this->__h, $string, $hasOffset ? (int)$offset : 0);
+        $pos = 0;
+        if ($hasOffset && $op === 2) {
+            // datefmt_parse_to_calendar: zval_try_get_long, then int32 and length checks.
+            $o = $offset;
+            if (is_string($o) && is_numeric($o)) { $o = $o + 0; }
+            if (!($o === null || is_bool($o) || is_int($o) || is_float($o))) {
+                throw new TypeError($fn . '(): Argument #2 ($offset) must be of type int, ' . get_debug_type($o) . ' given');
+            }
+            $o = (int)$o;
+            if ($o < -2147483648 || $o > 2147483647) {
+                __intl_err_raw(U_ILLEGAL_ARGUMENT_ERROR, $fn . '(): String index is out of valid range.');
+                return false;
+            }
+            if ($o !== -1 && $o > strlen($string)) { return false; }
+            $pos = $o;
+        } elseif ($hasOffset) { $pos = (int)$offset; }
+        $r = __datefmt_cal($op, $this->__h, $string, $pos);
         if ($hasOffset) { $offset = __intl_pos(); }
         if ($r === false) { return $this->__fail($fn, $op === 2 ? 'Calendar parsing failed' : 'Date parsing failed'); }
         if ($op === 3) { return $r; }
@@ -1846,6 +1862,7 @@ class MessageFormatter {
                 if (is_int($v) || is_float($v)) { $ms = $v * 1000.0; }
                 elseif (is_string($v) && is_numeric($v)) { $ms = ($v + 0) * 1000.0; }
                 elseif ($v instanceof DateTimeInterface) { $ms = $v->getTimestamp() * 1000.0 + ((int)$v->format('u')) / 1000; }
+                elseif ($v instanceof IntlCalendar) { $ms = $v->getTime(); }
                 else { return $this->__fail($fn, "The argument for key '" . $key . "' cannot be used as a date or time", U_ILLEGAL_ARGUMENT_ERROR); }
                 $c = [4, $ms];
             }
