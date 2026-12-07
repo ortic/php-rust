@@ -1562,3 +1562,44 @@ int(0)
 string(12) "U_ZERO_ERROR"
 "#);
 }
+
+#[test]
+fn calendar_int32_ranges_and_variants_php_857() {
+    // Expected per the php-8.5.7 .phpt files (8.5.4 numbered these arguments differently).
+    let out = run(r#"
+set_error_handler(function ($n, $s) { return true; });
+$c = new IntlGregorianCalendar(NULL, 'pt_PT');
+$t = [
+    fn() => $c->set(1, 2, 3, 4, 5, 6, 7),
+    fn() => $c->set(1, 2, 3, 4),
+    fn() => $c->set(-1, 2),
+    fn() => intlcal_set($c, -1, 2),
+    fn() => intlcal_set($c, 1, PHP_INT_MAX),
+    fn() => $c->setDate(1, 2, PHP_INT_MIN),
+    fn() => $c->setDateTime(1, 2, 3, 4, 5, PHP_INT_MAX),
+    fn() => IntlGregorianCalendar::createFromDate(PHP_INT_MAX, 1, 1),
+    fn() => new IntlGregorianCalendar(1, 2, 3, 4, 5, 6, 7),
+    fn() => new IntlGregorianCalendar(1, 2, NULL, 4),
+    fn() => new IntlGregorianCalendar(1, 2, 3, 4, 5, []),
+    fn() => new IntlGregorianCalendar(1, PHP_INT_MAX, 3),
+    fn() => $c->__construct(),
+];
+foreach ($t as $f) {
+    try { $f(); echo "ok\n"; } catch (Throwable $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; }
+}
+"#);
+    assert_eq!(out, r#"ArgumentCountError: IntlCalendar::set() expects at most 6 arguments, 7 given
+ArgumentCountError: IntlCalendar::set() has no variant with exactly 4 parameters
+ValueError: IntlCalendar::set(): Argument #1 ($year) must be a valid field
+ValueError: intlcal_set(): Argument #2 ($year) must be a valid field
+ValueError: intlcal_set(): Argument #3 ($month) must be between -2147483648 and 2147483647
+ValueError: IntlCalendar::setDate(): Argument #3 ($dayOfMonth) must be between -2147483648 and 2147483647
+ValueError: IntlCalendar::setDateTime(): Argument #6 ($second) must be between -2147483648 and 2147483647
+ValueError: IntlGregorianCalendar::createFromDate(): Argument #1 ($year) must be between -2147483648 and 2147483647
+ArgumentCountError: Too many arguments
+ArgumentCountError: No variant with 4 arguments (excluding trailing NULLs)
+TypeError: IntlGregorianCalendar::__construct(): Argument #6 ($second) must be of type int, array given
+ValueError: IntlGregorianCalendar::__construct(): Argument #2 ($localeOrMonth) must be between -2147483648 and 2147483647
+Error: IntlGregorianCalendar object is already constructed
+"#);
+}

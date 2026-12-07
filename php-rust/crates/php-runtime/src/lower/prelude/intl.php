@@ -2477,21 +2477,33 @@ class IntlCalendar {
         return $this->__fieldDifference('IntlCalendar::fieldDifference', $timestamp, $field);
     }
     public function __fieldDifference($fn, $ms, $field) { self::__field($fn, $field, 2); return $this->__op($fn, 12, $field, 0, $ms); }
-    public function set(int $year, int $month, ?int $dayOfMonth = null, ?int $hour = null, ?int $minute = null, ?int $second = null): true { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); }
+    public function set(int $year, int $month, ?int $dayOfMonth = null, ?int $hour = null, ?int $minute = null, ?int $second = null): true {
         $a = func_get_args();
         if (count($a) > 2) {
             __deprecated_from_caller('Calling IntlCalendar::set() with more than 2 arguments is deprecated, use either IntlCalendar::setDate() or IntlCalendar::setDateTime() instead');
         }
         return $this->__set('IntlCalendar::set', $a);
     }
+    // intlcal_set: zpp "Oll|llll", then int32 ranges, then the field / variant.
     public function __set($fn, $a) {
         $n = count($a);
-        if ($n === 4 || $n > 6) {
-            throw new ArgumentCountError('IntlCalendar::set() has no variant with exactly ' . $n . ' parameters');
+        $proc = strpos($fn, '::') === false;
+        if ($n > 6) {
+            throw new ArgumentCountError($fn . '() expects at most ' . ($proc ? 7 : 6) . ' arguments, ' . ($proc ? $n + 1 : $n) . ' given');
+        }
+        $names = ['year', 'month', 'dayOfMonth', 'hour', 'minute', 'second'];
+        foreach ($a as $i => $v) {
+            if ($v !== null) { self::__int32($fn, $v, self::__n($fn, $i + 1), $names[$i]); }
+        }
+        if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); }
+        if ($n === 4) {
+            throw new ArgumentCountError('IntlCalendar::set() has no variant with exactly 4 parameters');
         }
         $this->__reset();
         if ($n === 2) {
-            self::__field($fn, $a[0]);
+            if ($a[0] < 0 || $a[0] >= self::FIELD_FIELD_COUNT) {
+                throw new ValueError($fn . '(): Argument #' . self::__n($fn, 1) . ' ($year) must be a valid field');
+            }
             __cal(1, $this->__h, 1, $a[0], $a[1], 0);
             return true;
         }
@@ -2504,8 +2516,23 @@ class IntlCalendar {
             if (array_key_exists($i, $a) && $a[$i] !== null) { __cal(1, $this->__h, 1, $f, $a[$i], 0); }
         }
     }
-    public function setDate(int $year, int $month, int $dayOfMonth): void { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } $this->__reset(); $this->__fields([$year, $month, $dayOfMonth]); }
-    public function setDateTime(int $year, int $month, int $dayOfMonth, int $hour, int $minute, ?int $second = null): void { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); }
+    // ZEND_VALUE_ERROR_OUT_OF_BOUND_VALUE.
+    public static function __int32($fn, $v, $pos, $name) {
+        if ($v < -2147483648 || $v > 2147483647) {
+            throw new ValueError($fn . '(): Argument #' . $pos . ' ($' . $name . ') must be between -2147483648 and 2147483647');
+        }
+    }
+    public static function __int32s($fn, $a) {
+        foreach (['year', 'month', 'dayOfMonth', 'hour', 'minute', 'second'] as $i => $name) {
+            if (isset($a[$i])) { self::__int32($fn, $a[$i], $i + 1, $name); }
+        }
+    }
+    public function setDate(int $year, int $month, int $dayOfMonth): void {
+        self::__int32s('IntlCalendar::setDate', [$year, $month, $dayOfMonth]);
+        if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } $this->__reset(); $this->__fields([$year, $month, $dayOfMonth]); }
+    public function setDateTime(int $year, int $month, int $dayOfMonth, int $hour, int $minute, ?int $second = null): void {
+        self::__int32s('IntlCalendar::setDateTime', [$year, $month, $dayOfMonth, $hour, $minute, $second]);
+        if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); }
         $this->__reset();
         $this->__fields([$year, $month, $dayOfMonth, $hour, $minute, $second]);
     }
@@ -2632,21 +2659,45 @@ class IntlGregorianCalendar extends IntlCalendar {
         if (count($a) > 2 && $fn === 'IntlGregorianCalendar::__construct') {
             __deprecated_from_caller('Calling IntlGregorianCalendar::__construct() with more than 2 arguments is deprecated, use either IntlGregorianCalendar::createFromDate() or IntlGregorianCalendar::createFromDateTime() instead');
         }
-        if ($this->__h !== 0) { throw new Error('IntlGregorianCalendar object is already constructed');
-        }
+        // _php_intlgregcal_constructor_body: count, variant, zpp, then state.
+        if (count($a) > 6) { throw new ArgumentCountError('Too many arguments'); }
+        $all = $a;
         while ($a !== [] && end($a) === null) { array_pop($a); }
         $n = count($a);
+        if ($n === 4) { throw new ArgumentCountError('No variant with 4 arguments (excluding trailing NULLs)'); }
+        $names = ['timezoneOrYear', 'localeOrMonth', 'day', 'hour', 'minute', 'second'];
+        if ($n > 2) {
+            foreach ($all as $i => $v) { $a[$i] = self::__long($fn, $v, $i + 1, $names[$i]); }
+            $a = array_slice($a, 0, $n);
+        }
+        if ($this->__h !== 0) { throw new Error('IntlGregorianCalendar object is already constructed'); }
         __intl_err(0, '');
         if ($n <= 2) {
             $tz = IntlDateFormatter::__tz($fn, $a[0] ?? null);
             $h = IntlCalendar::__open($fn, $tz, isset($a[1]) ? (string)$a[1] : Locale::__default());
-        } elseif ($n === 3 || $n === 5 || $n === 6) {
-            $h = self::__dated($fn, $a);
         } else {
-            throw new ArgumentCountError('No variant with ' . $n . ' arguments (excluding trailing NULLs)');
+            foreach ($a as $i => $v) { IntlCalendar::__int32($fn, $v, $i + 1, $names[$i]); }
+            $h = self::__dated($fn, $a);
         }
         if ($h === null) { throw new IntlException(__intl_err_get()[1]); }
         $this->__h = $h;
+    }
+    // zpp "l" for the untyped constructor arguments.
+    public static function __long($fn, $v, $pos, $name) {
+        if (is_int($v)) { return $v; }
+        if (is_bool($v)) { return (int)$v; }
+        if ($v === null) {
+            __deprecated_from_caller($fn . '(): Passing null to parameter #' . $pos . ' ($' . $name . ') of type int is deprecated');
+            return 0;
+        }
+        if (is_string($v) && is_numeric($v)) { $v = $v + 0; if (is_int($v)) { return $v; } }
+        if (is_float($v) && is_finite($v) && $v >= -9.2233720368547758E+18 && $v < 9.2233720368547758E+18) {
+            if ($v != floor($v)) {
+                __deprecated_from_caller('Implicit conversion from float ' . var_export($v, true) . ' to int loses precision');
+            }
+            return (int)$v;
+        }
+        throw new TypeError($fn . '(): Argument #' . $pos . ' ($' . $name . ') must be of type int, ' . get_debug_type($v) . ' given');
     }
     // GregorianCalendar(y, m, d[, h, i[, s]]): ICU's default locale, PHP's default zone.
     public static function __dated($fn, $a) {
@@ -2665,10 +2716,12 @@ class IntlGregorianCalendar extends IntlCalendar {
     }
     public static function createFromDate(int $year, int $month, int $dayOfMonth): static {
         __intl_err(0, '');
+        IntlCalendar::__int32s('IntlGregorianCalendar::createFromDate', [$year, $month, $dayOfMonth]);
         return IntlCalendar::__wrap(self::__dated('IntlGregorianCalendar::createFromDate', [$year, $month, $dayOfMonth]));
     }
     public static function createFromDateTime(int $year, int $month, int $dayOfMonth, int $hour, int $minute, ?int $second = null): static {
         __intl_err(0, '');
+        IntlCalendar::__int32s('IntlGregorianCalendar::createFromDateTime', [$year, $month, $dayOfMonth, $hour, $minute, $second]);
         return IntlCalendar::__wrap(self::__dated('IntlGregorianCalendar::createFromDateTime', [$year, $month, $dayOfMonth, $hour, $minute, $second]));
     }
     public function setGregorianChange(float $timestamp): bool { if ($this->__h === 0) { throw new Error('Found unconstructed IntlCalendar'); } return $this->__setGregorianChange('IntlGregorianCalendar::setGregorianChange', $timestamp); }
