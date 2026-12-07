@@ -1718,3 +1718,39 @@ bool(true)
 bool(true)
 "#);
 }
+
+#[test]
+fn format_object_checks_is_normalized_currency_type() {
+    let out = run(r#"
+class A extends IntlCalendar { function __construct() {} }
+$cal = IntlCalendar::createInstance('UTC');
+foreach ([[new stdClass, null], [new A, null], [$cal, -2], [$cal, [1, 2, 3]], [$cal, [[], 1]], [$cal, [1, -2]], [$cal, '']] as [$o, $f]) {
+    var_dump(IntlDateFormatter::formatObject($o, $f), intl_get_error_message());
+}
+var_dump(Normalizer::isNormalized("\u{212B}"), intl_get_error_message());
+$f = new NumberFormatter('en', NumberFormatter::DECIMAL);
+foreach ([fn() => numfmt_format($f, 1, 4), fn() => numfmt_parse($f, '1', 4), fn() => $f->parse('1', 4)] as $c) {
+    try { $c(); } catch (ValueError $e) { echo $e->getMessage(), "\n"; }
+}
+"#);
+    assert_eq!(out, r#"bool(false)
+string(130) "IntlDateFormatter::formatObject(): the passed object must be an instance of either IntlCalendar or DateTimeInterface: U_ZERO_ERROR"
+bool(false)
+string(112) "IntlDateFormatter::formatObject(): bad IntlCalendar instance: not initialized properly: U_ILLEGAL_ARGUMENT_ERROR"
+bool(false)
+string(97) "IntlDateFormatter::formatObject(): the date/time format type is invalid: U_ILLEGAL_ARGUMENT_ERROR"
+bool(false)
+string(108) "IntlDateFormatter::formatObject(): bad format; if array, it must have two elements: U_ILLEGAL_ARGUMENT_ERROR"
+bool(false)
+string(130) "IntlDateFormatter::formatObject(): bad format; the date format (first element of the array) is not valid: U_ILLEGAL_ARGUMENT_ERROR"
+bool(false)
+string(131) "IntlDateFormatter::formatObject(): bad format; the time format (second element of the array) is not valid: U_ILLEGAL_ARGUMENT_ERROR"
+bool(false)
+string(80) "IntlDateFormatter::formatObject(): the format is empty: U_ILLEGAL_ARGUMENT_ERROR"
+bool(false)
+string(12) "U_ZERO_ERROR"
+numfmt_format(): Argument #3 ($type) cannot be NumberFormatter::TYPE_CURRENCY constant, use numfmt_format_currency() function instead
+numfmt_parse(): Argument #3 ($type) cannot be NumberFormatter::TYPE_CURRENCY constant, use numfmt_parse_currency() function instead
+NumberFormatter::parse(): Argument #2 ($type) cannot be NumberFormatter::TYPE_CURRENCY constant, use NumberFormatter::parseCurrency() method instead
+"#);
+}

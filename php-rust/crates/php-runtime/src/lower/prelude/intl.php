@@ -124,7 +124,7 @@ class NumberFormatter {
         if ($type === self::TYPE_DEFAULT) {
             $type = is_int($num) ? self::TYPE_INT64 : self::TYPE_DOUBLE;
         } elseif ($type === self::TYPE_CURRENCY) {
-            throw new ValueError($fn . '(): Argument #' . ($fn[0] === 'n' && $fn[1] === 'u' ? 3 : 2) . ' ($type) cannot be NumberFormatter::TYPE_CURRENCY constant, use NumberFormatter::formatCurrency() method instead');
+            throw new ValueError($fn . '(): Argument #' . ($fn[0] === 'n' && $fn[1] === 'u' ? 3 : 2) . ' ($type) cannot be NumberFormatter::TYPE_CURRENCY constant, use ' . ($fn[0] === 'n' ? 'numfmt_format_currency() function' : 'NumberFormatter::formatCurrency() method') . ' instead');
         } elseif ($type < 1 || $type > 3) {
             throw new ValueError($fn . '(): Argument #' . ($fn[0] === 'n' && $fn[1] === 'u' ? 3 : 2) . ' ($type) must be a NumberFormatter::TYPE_* constant');
         }
@@ -144,6 +144,9 @@ class NumberFormatter {
     }
     public function __parse($fn, $string, $type, &$offset, $hasOffset) {
         $this->__reset();
+        if ($type === self::TYPE_CURRENCY) {
+            throw new ValueError($fn . '(): Argument #' . ($fn[0] === 'n' ? 3 : 2) . ' ($type) cannot be NumberFormatter::TYPE_CURRENCY constant, use ' . ($fn[0] === 'n' ? 'numfmt_parse_currency() function' : 'NumberFormatter::parseCurrency() method') . ' instead');
+        }
         if ($type < 1 || $type > 3) {
             throw new ValueError($fn . '(): Argument #' . ($fn[0] === 'n' && $fn[1] === 'u' ? 3 : 2) . ' ($type) must be a NumberFormatter::TYPE_* constant');
         }
@@ -1019,6 +1022,10 @@ class IntlDateFormatter {
         $f = new IntlDateFormatter($locale, $dateType, $timeType, $timezone, $calendar, $pattern);
         return $f->__h === 0 ? null : $f;
     }
+    // dateformat_format_object.cpp valid_format: kNone, kFull..kShort(+kRelative), ints only.
+    public static function __objStyleOk($s) {
+        return is_int($s) && (($s >= -1 && $s <= 3) || ($s >= 128 && $s <= 131));
+    }
     public static function __styleOk($s) {
         return ($s >= -2 && $s <= 3) || ($s >= 128 && $s <= 131);
     }
@@ -1105,7 +1112,7 @@ class IntlDateFormatter {
     // Unlike the methods, formatObject never clears the global error: a
     // success leaves the previous one in place.
     public static function __formatObject($fn, $datetime, $format, $locale) {
-        if (!($datetime instanceof DateTimeInterface) && !($datetime instanceof IntlCalendar)) {
+        if (!is_object($datetime)) {
             throw new TypeError($fn . '(): Argument #1 ($datetime) must be of type object, ' . get_debug_type($datetime) . ' given');
         }
         $date = $time = self::MEDIUM; $pattern = null; $bad = null;
@@ -1113,16 +1120,26 @@ class IntlDateFormatter {
             $fm = array_values($format);
             if (count($fm) !== 2) { $bad = 'bad format; if array, it must have two elements'; }
             else {
-                [$date, $time] = [(int)$fm[0], (int)$fm[1]];
-                if (!self::__styleOk($date)) { $bad = 'bad format; the date format (first element of the array) is not valid'; }
-                elseif (!self::__styleOk($time)) { $bad = 'bad format; the time format (second element of the array) is not valid'; }
+                [$date, $time] = $fm;
+                if (!self::__objStyleOk($date)) { $bad = 'bad format; the date format (first element of the array) is not valid'; }
+                elseif (!self::__objStyleOk($time)) { $bad = 'bad format; the time format (second element of the array) is not valid'; }
             }
         } elseif (is_int($format)) {
             $date = $time = $format;
-            if (!self::__styleOk($format)) { $bad = 'the date/time format type is invalid'; }
-        } elseif ($format !== null) { $pattern = (string)$format; }
+            if (!self::__objStyleOk($format)) { $bad = 'the date/time format type is invalid'; }
+        } elseif ($format !== null) {
+            $pattern = (string)$format;
+            if ($pattern === '') { $bad = 'the format is empty'; }
+        }
+        if ($bad === null && $datetime instanceof IntlCalendar && $datetime->__hid() === 0) {
+            $bad = 'bad IntlCalendar instance: not initialized properly';
+        }
         if ($bad !== null) {
             __intl_err(U_ILLEGAL_ARGUMENT_ERROR, $fn . '(): ' . $bad);
+            return false;
+        }
+        if (!($datetime instanceof DateTimeInterface) && !($datetime instanceof IntlCalendar)) {
+            __intl_err(0, $fn . '(): the passed object must be an instance of either IntlCalendar or DateTimeInterface');
             return false;
         }
         [$ec, $em] = __intl_err_get();
@@ -3386,8 +3403,7 @@ class Normalizer {
         __intl_err(0, '');
         self::__form($fn, $form);
         $r = __norm(1, $string, $form);
-        if ($r === false) {
-            $st = __intl_status();
+        if ($r === false && ($st = __intl_status()) !== 0) {
             __intl_err($st, $fn . '(): ' . ($st === U_INVALID_CHAR_FOUND ? 'Error converting string to UTF-16.' : 'Error testing if string is the given normalization form.'));
         }
         return $r;
