@@ -144,7 +144,7 @@ fn main() -> ExitCode {
                     Some(p) => (&kv[..p], &kv[p + 1..]),
                     None => (kv, &b"1"[..]),
                 };
-                ini_overrides.push((k.to_vec(), v.to_vec()));
+                ini_overrides.push((k.to_vec(), ini_keyword(v)));
             }
             continue;
         }
@@ -154,7 +154,7 @@ fn main() -> ExitCode {
                     Some(p) => (&kv[..p], &kv[p + 1..]),
                     None => (kv, &b"1"[..]),
                 };
-                ini_overrides.push((k.to_vec(), v.to_vec()));
+                ini_overrides.push((k.to_vec(), ini_keyword(v)));
             }
             continue;
         }
@@ -292,4 +292,21 @@ fn run(
             ExitCode::from(255)
         }
     }
+}
+
+/// `-d` values go through Zend's INI scanner: the bare boolean/null keywords
+/// become "1" / "" (`-d intl.use_exceptions=false` is off, like php).
+fn ini_keyword(v: &[u8]) -> Vec<u8> {
+    let t = v.trim_ascii();
+    for k in [&b"true"[..], b"on", b"yes"] {
+        if t.eq_ignore_ascii_case(k) {
+            return b"1".to_vec();
+        }
+    }
+    for k in [&b"false"[..], b"off", b"no", b"none", b"null"] {
+        if t.eq_ignore_ascii_case(k) {
+            return Vec::new();
+        }
+    }
+    v.to_vec()
 }

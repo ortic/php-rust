@@ -1890,6 +1890,16 @@ impl<'m> super::Vm<'m> {
                         let caller = if self.frames.len() >= 2 { self.frames.len() - 2 } else { top };
                         let line = self.cur_line(caller);
                         let qualifier = if *exactly { "exactly" } else { "at least" };
+                        // A prelude callee is an internal function in PHP:
+                        // zend_wrong_parameters_count_error's wording.
+                        if self.frames[top].func.file.as_ref() == b"prelude" {
+                            let f = self.frames[top].func;
+                            self.intl_zpp_reset(f);
+                            let s = if *required == 1 { "" } else { "s" };
+                            return Err(PhpError::ArgumentCountError(format!(
+                                "{name}() expects {qualifier} {required} argument{s}, {argc} given"
+                            )));
+                        }
                         // …and the caller's FILE (an included unit's, not the main script's).
                         let msg = format!(
                             "Too few arguments to function {name}(), {argc} passed in {} on line {line} and {qualifier} {required} expected",
@@ -2492,7 +2502,8 @@ impl<'m> super::Vm<'m> {
                     // re-yielded verbatim, so honour them like an array's).
                     let pairs: Vec<(Key, Zval)> = match src.deref_clone() {
                         Zval::Array(s) => {
-                            s.iter().map(|(k, v)| (k.clone(), v.deref_clone())).collect()
+                            // ZEND_ADD_ARRAY_UNPACK keeps a shared reference (refcount > 1).
+                            s.iter().map(|(k, v)| (k.clone(), match v { Zval::Ref(rc) if Rc::strong_count(rc) > 1 => v.clone(), _ => v.deref_clone() })).collect()
                         }
                         Zval::Generator(rc) => {
                             let mut out = Vec::new();
@@ -4472,7 +4483,11 @@ impl<'m> super::Vm<'m> {
                     };
                     // Opaque handle classes (GdImage) are uncloneable, like
                     // their internal PHP counterparts.
-                    if crate::vm::is_opaque_handle_class(o.borrow().class_name.as_bytes()) {
+                    // A user subclass inherits its opaque base's rule.
+                    let cn = o.borrow().class_name.clone();
+                    let base = o.borrow().props.iter().find_map(|(k, _)| php_types::hidden_prop_owner(k).map(<[u8]>::to_vec));
+                    let rule = base.as_deref().unwrap_or(cn.as_bytes());
+                    if crate::vm::is_opaque_handle_class(rule) && !php_types::is_cloneable_handle_class(rule) {
                         let msg = format!(
                             "Trying to clone an uncloneable object of class {}",
                             String::from_utf8_lossy(o.borrow().class_name.as_bytes())
@@ -6063,6 +6078,7 @@ impl<'m> super::Vm<'m> {
                     // NB: the magic `::class` is compile-time only — a dynamic
                     // `C::{'class'}` is an Undefined constant in PHP.
                     if let Some((decl, idx)) = find_const_runtime(&self.classes, cid, &name) {
+                        self.deprecated_const(decl, idx)?;
                         let thunk: &'m Func = &self.classes[decl].consts[idx].func;
                         let v = self.run_value_thunk(thunk, Some(decl))?;
                         self.frames[top].stack.push(v);
@@ -6093,6 +6109,7 @@ impl<'m> super::Vm<'m> {
                             self.cur_line(top)
                         )));
                     }
+                    self.deprecated_const(*class, *idx as usize)?;
                     let thunk = &self.classes[*class].consts[*idx as usize].func;
                     let mut frame = Frame::new(thunk, self.class_mod(*class));
                     frame.class = Some(*class);
@@ -6121,6 +6138,7 @@ impl<'m> super::Vm<'m> {
                             String::from_utf8_lossy(&name)
                         )));
                     };
+                    self.deprecated_const(decl, idx)?;
                     let thunk = &self.classes[decl].consts[idx].func;
                     let mut frame = Frame::new(thunk, self.class_mod(decl));
                     frame.class = Some(decl);
@@ -6175,7 +6193,8 @@ impl<'m> super::Vm<'m> {
                                 String::from_utf8_lossy(&name)
                             )));
                         };
-                        let thunk = &self.classes[decl].consts[idx].func;
+                        self.deprecated_const(decl, idx)?;
+                    let thunk = &self.classes[decl].consts[idx].func;
                         let mut frame = Frame::new(thunk, self.class_mod(decl));
                         frame.class = Some(decl);
                         frame.static_class = Some(decl);

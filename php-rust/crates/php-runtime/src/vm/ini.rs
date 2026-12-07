@@ -167,6 +167,8 @@ impl IniTable {
         // The cycle-collector switch (WP-46): honoured live — gc_enable()/
         // gc_disable() mirror here, and an ini_set lands in Vm::gc_enabled.
         add("zend.enable_gc", "1", INI_ALL, true, false);
+        // Trace string-argument truncation (format_bt_arg reads it live).
+        add("zend.exception_string_param_max_len", "15", INI_ALL, true, true);
         // Diagnostics-display directives (CLI defaults; the web SAPI swaps in
         // its own at request init — html_errors=1, output_buffering=4096).
         // html_errors/display_errors/log_errors are honoured by the render
@@ -235,6 +237,12 @@ impl IniTable {
         // __tidy_new at doc creation.
         add("tidy.clean_output", "0", INI_USER, true, false);
         add("tidy.default_config", "", INI_SYSTEM, false, false);
+        // ext/intl (php_intl.c PHP_INI): Locale::getDefault/setDefault read and
+        // write intl.default_locale ("" → ICU's default); the other two are
+        // stored only (phpr never raises intl errors as warnings/exceptions).
+        add("intl.default_locale", "", INI_ALL, true, false);
+        add("intl.error_level", "0", INI_ALL, true, false);
+        add("intl.use_exceptions", "0", INI_ALL, true, false);
         drop(add);
         // upload_tmp_dir e open_basedir partono NULL (ini_get → "",
         // ini_get_all → NULL, WP-16 probe). open_basedir è settable —
@@ -293,6 +301,11 @@ impl IniTable {
     /// gate or the mode reads as Off and every fatal goes mute.
     pub(super) fn display_errors_stderr(&self) -> bool {
         self.get(b"display_errors").is_some_and(|v| v.eq_ignore_ascii_case(b"stderr"))
+    }
+    /// php_get_display_errors_mode: "stdout" (like "stderr") is a named
+    /// mode, not a boolean, and means On.
+    pub(super) fn display_errors_on(&self) -> bool {
+        self.get_bool(b"display_errors") || self.get(b"display_errors").is_some_and(|v| v.eq_ignore_ascii_case(b"stdout"))
     }
 }
 
@@ -467,6 +480,10 @@ impl<'m> Vm<'m> {
         }
         if let Some(msg) = session_state_deprecation(&name, &value) {
             self.diags.push(Diag::Deprecated(format!("ini_set(): {msg}")));
+        }
+        // ext/intl OnUpdateErrorLevel (8.5): any non-zero level is deprecated.
+        if name == b"intl.error_level" && leading_long(&value) != 0 {
+            self.diags.push(Diag::Deprecated("ini_set(): Using a value different than 0 for intl.error_level is deprecated, as the intl.error_level INI setting is deprecated. Instead the intl.use_exceptions INI setting should be enabled to throw exceptions on errors or intl_get_error_code()/intl_get_error_message() should be used to manually deal with errors".into()));
         }
         if int_typed && !quantity_is_clean(&value) {
             let s = trim_ascii(&value);
@@ -733,6 +750,12 @@ impl<'m> Vm<'m> {
     /// Set a directive's local value directly — the session module's setters
     /// (`session_name`, start options, cookie params) already ran their own
     /// guards and validation, so no freeze/access checks re-apply here.
+    /// `zend.exception_string_param_max_len`: the bytes of a string argument
+    /// a stack trace shows before `...` (php clamps it to 0..=1000000).
+    pub(super) fn bt_str_max(&self) -> usize {
+        let v = self.ini.get(b"zend.exception_string_param_max_len").unwrap_or(b"15");
+        std::str::from_utf8(v).ok().and_then(|s| s.trim().parse::<i64>().ok()).unwrap_or(15).clamp(0, 1_000_000) as usize
+    }
     pub(super) fn ini_set_local(&mut self, name: &[u8], value: Vec<u8>) {
         let value = normalize_bool_ini(name, value);
         if let Some(e) = self.ini.0.get_mut(name) {

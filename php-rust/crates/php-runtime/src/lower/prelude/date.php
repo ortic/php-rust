@@ -9,7 +9,7 @@ interface DateTimeInterface {
     const RFC850 = 'l, d-M-y H:i:s T';
     const RFC1036 = 'D, d M y H:i:s O';
     const RFC1123 = 'D, d M Y H:i:s O';
-    const RFC7231 = 'D, d M Y H:i:s \G\M\T';
+    #[\Deprecated('as this format ignores the associated timezone and always uses GMT', since: '8.5')] const RFC7231 = 'D, d M Y H:i:s \G\M\T';
     const RFC2822 = 'D, d M Y H:i:s O';
     const RFC3339 = 'Y-m-d\TH:i:sP';
     const RFC3339_EXTENDED = 'Y-m-d\TH:i:s.vP';
@@ -48,9 +48,9 @@ class DateTimeZone {
             $tz = sprintf('%s%02d:%s', $m[1], (int)$m[2], isset($m[3]) && $m[3] !== '' ? $m[3] : '00');
         } elseif ($tz === 'z') {
             $tz = 'Z';
-        } elseif (__tz_offset($tz, 0) === false) {
+        } elseif (($zi = __tz_offset($tz, 0)) === false) {
             throw new DateInvalidTimeZoneException("DateTimeZone::__construct(): Unknown or bad timezone ($tz)");
-        }
+        } elseif (strcasecmp($zi[1], $tz) === 0) { $tz = $zi[1]; } // "cest" → "CEST"
         $this->__name = $tz;
     }
     public function getName() { return $this->__name; }
@@ -216,9 +216,11 @@ class DateTime implements DateTimeInterface {
         $this->__ts = __tz_wall_ts($this->__tz, gmmktime((int)gmdate('G', $w), (int)gmdate('i', $w), (int)gmdate('s', $w), $month, $day, $year));
         return $this;
     }
-    public function setTime($hour, $minute, $second = 0) {
+    public function setTime($hour, $minute, $second = 0, $microsecond = 0) {
         $w = $this->__ts + $this->getOffset();
-        $this->__ts = __tz_wall_ts($this->__tz, gmmktime($hour, $minute, $second, (int)gmdate('n', $w), (int)gmdate('j', $w), (int)gmdate('Y', $w)));
+        $carry = (int)floor($microsecond / 1000000); // timelib carries overflow into seconds
+        $this->__ts = __tz_wall_ts($this->__tz, gmmktime($hour, $minute, $second + $carry, (int)gmdate('n', $w), (int)gmdate('j', $w), (int)gmdate('Y', $w)));
+        $this->__us = $microsecond - $carry * 1000000;
         return $this;
     }
     public static function createFromFormat($format, $datetime, $timezone = null) {

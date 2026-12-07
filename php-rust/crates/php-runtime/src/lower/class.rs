@@ -1050,14 +1050,14 @@ impl<'f> Lowerer<'f> {
     ) -> Result<ExprKind, LowerError> {
         let n = self.anon_count;
         self.anon_count += 1;
-        // Mirror PHP's mangled anonymous-class name `class@anonymous\0…`: the part
-        // before the NUL is what `var_dump`/`print_r` show (`class@anonymous`),
-        // while `get_class()`/`::class` return the whole string (EXPECTF `%s`
-        // matches the `\0…` tail). `@`/NUL keep it unreachable from user names.
-        // The tail embeds the *unit* (like PHP's `file:line$handle`): a bare
-        // per-unit counter collides across `include`d units in the link table
-        // (two units' `class@anonymous\x00` resolved to whichever linked first).
-        let mut nm = b"class@anonymous\0".to_vec();
+        // PHP's `<parent|first interface|class>@anonymous\0…` (displays stop at the NUL);
+        // the tail embeds the unit (`file:line$n`) so included units never collide.
+        let ext = anon.extends.as_ref().and_then(|e| e.types.iter().next());
+        let mut nm = match ext.or_else(|| anon.implements.as_ref().and_then(|i| i.types.iter().next())) {
+            Some(id) => self.resolve_class(id).to_vec(),
+            None => b"class".to_vec(),
+        };
+        nm.extend_from_slice(b"@anonymous\0");
         nm.extend_from_slice(&self.prog_name);
         nm.extend_from_slice(format!(":{line}${n}").as_bytes());
         let name: Box<[u8]> = nm.into();
@@ -1682,7 +1682,7 @@ impl<'f> Lowerer<'f> {
         self.cur_function = saved_fn;
         let is_generator = std::mem::replace(&mut self.fn_saw_yield, saved_saw_yield);
 
-        let (params, body, promoted) = inner?;
+        let (params, mut body, promoted) = inner?;
         // Surface the promoted properties to the class (declared at the
         // constructor's position among members → correct dump order).
         for p in promoted {
@@ -1717,7 +1717,7 @@ impl<'f> Lowerer<'f> {
             .as_ref()
             .and_then(|r| lower_reflect_type(self, &r.hint));
         let _ = class_line;
-        let attributes = self.lower_attributes(&method.attribute_lists, line)?;
+        let attributes = self.lower_fn_attributes(&method.attribute_lists, (!is_generator && matches!(method.body, MethodBody::Concrete(_))).then_some(&mut body), &name, true, line)?;
         let file = self.unit_file();
         Ok(MethodDecl {
             visibility,
@@ -1775,7 +1775,7 @@ impl<'f> Lowerer<'f> {
         self.cur_class = saved_cls;
         let is_generator = std::mem::replace(&mut self.fn_saw_yield, saved_saw_yield);
 
-        let (params, body) = inner?;
+        let (params, mut body) = inner?;
         validate_goto(&body)?; // step 45: function-scoped goto/label check
         let ret_hint = func
             .return_type_hint
@@ -1785,7 +1785,7 @@ impl<'f> Lowerer<'f> {
             .return_type_hint
             .as_ref()
             .and_then(|r| lower_reflect_type(self, &r.hint));
-        let attributes = self.lower_attributes(&func.attribute_lists, line)?;
+        let attributes = self.lower_fn_attributes(&func.attribute_lists, (!is_generator).then_some(&mut body), &name, false, line)?;
         let file = self.unit_file();
         Ok(FnDecl {
             name,
@@ -1982,7 +1982,7 @@ impl<'f> Lowerer<'f> {
         self.cur_function = saved_fn;
         let is_generator = std::mem::replace(&mut self.fn_saw_yield, saved_saw_yield);
 
-        let (params, captures, body) = inner?;
+        let (params, captures, mut body) = inner?;
         validate_goto(&body)?; // step 45: function-scoped goto/label check
         let ret_hint = closure
             .return_type_hint
@@ -1992,7 +1992,7 @@ impl<'f> Lowerer<'f> {
             .return_type_hint
             .as_ref()
             .and_then(|r| lower_reflect_type(self, &r.hint));
-        let attributes = self.lower_attributes(&closure.attribute_lists, line)?;
+        let attributes = self.lower_fn_attributes(&closure.attribute_lists, (!is_generator).then_some(&mut body), &cname, true, line)?;
         let fn_idx =
             self.push_closure(cname, params, body, local_scope.slots, by_ref, ret_hint, ret_reflect_type, is_generator, attributes, line);
         self.closures[fn_idx].end_line = self.line_of_end(closure.span());
@@ -2156,7 +2156,7 @@ impl<'f> Lowerer<'f> {
         self.cur_function = saved_fn;
         let is_generator = std::mem::replace(&mut self.fn_saw_yield, saved_saw_yield);
 
-        let (params, captures, body) = inner?;
+        let (params, captures, mut body) = inner?;
         let ret_hint = af
             .return_type_hint
             .as_ref()
@@ -2165,8 +2165,8 @@ impl<'f> Lowerer<'f> {
             .return_type_hint
             .as_ref()
             .and_then(|r| lower_reflect_type(self, &r.hint));
-        let fn_idx =
-            self.push_closure(cname, params, body, local_scope.slots, by_ref, ret_hint, ret_reflect_type, is_generator, Vec::new(), line);
+        let attributes = self.lower_fn_attributes(&af.attribute_lists, (!is_generator).then_some(&mut body), &cname, true, line)?;
+        let fn_idx = self.push_closure(cname, params, body, local_scope.slots, by_ref, ret_hint, ret_reflect_type, is_generator, attributes, line);
         self.closures[fn_idx].end_line = self.line_of_end(af.span());
         // An arrow function is never `static` here (see comment above), so it
         // binds `$this` like an ordinary closure (step 19-6).

@@ -37,6 +37,7 @@ use crate::hir::{
 mod stmt;
 mod class;
 mod curl_consts;
+mod intl_consts; mod clone_assign; mod deprecated_attr;
 mod expr;
 mod var_dyn;
 
@@ -746,6 +747,7 @@ const PRELUDE_SRC_STR: &str = concat!(
     include_str!("prelude/dom.php"),
     include_str!("prelude/session.php"),
     include_str!("prelude/tidy.php"),
+    include_str!("prelude/intl.php"),
 );
 const PRELUDE_SRC: &[u8] = PRELUDE_SRC_STR.as_bytes();
 
@@ -3459,7 +3461,7 @@ pub(crate) fn resolve_constant(name: &[u8]) -> Option<ExprKind> {
         b"M_EULER" => ExprKind::Float(0.577_215_664_901_532_9),
         // The 689 ext/curl constants live in a generated sorted table
         // (lower/curl_consts.rs) rather than as match arms here.
-        _ => return curl_consts::curl_constant(name).map(ExprKind::Int),
+        _ => return curl_consts::curl_constant(name).map(ExprKind::Int).or_else(|| intl_consts::intl_constant(name)),
     })
 }
 

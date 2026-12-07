@@ -259,8 +259,8 @@ pub fn mb_strtolower(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
 
 /// mb_convert_case($string, $mode[, $encoding]): UPPER(0)/LOWER(1)/TITLE(2)/
 /// FOLD(3) plus the `*_SIMPLE` aliases (4-7, mapped to the full forms — D-MB3).
-/// TITLE upper-cases the first letter of each word (boundary = a non-letter)
-/// and lower-cases the rest. An out-of-range mode is a `ValueError`.
+/// TITLE title-cases the first letter of each word (boundary = a non-letter;
+/// TITLE_SIMPLE with the 1:1 mapping) and lower-cases the rest. An out-of-range mode is a `ValueError`.
 pub fn mb_convert_case(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
     let s = arg_str(args, "mb_convert_case", ctx)?;
     let mode = convert::to_long_cast(
@@ -276,31 +276,7 @@ pub fn mb_convert_case(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
         1 | 5 => map_chars(bytes, |c| c.to_lowercase().to_string()),
         // FOLD: approximated by full lower-casing (D-MB3).
         3 | 7 => map_chars(bytes, |c| c.to_lowercase().to_string()),
-        2 | 6 => {
-            let mut out = Vec::with_capacity(bytes.len());
-            let mut in_word = false;
-            for (start, len) in units(bytes) {
-                match unit_char(bytes, start, len) {
-                    // A cased letter: title-case the word's first, lower the rest.
-                    // (Divergence: Unicode Case_Ignorable chars such as `'` are
-                    // treated as boundaries here — see diary D-MB3.)
-                    Some(c) if c.is_alphabetic() => {
-                        let mapped = if in_word {
-                            c.to_lowercase().to_string()
-                        } else {
-                            c.to_uppercase().to_string()
-                        };
-                        out.extend_from_slice(mapped.as_bytes());
-                        in_word = true;
-                    }
-                    Some(_) | None => {
-                        out.extend_from_slice(&bytes[start..start + len]);
-                        in_word = false;
-                    }
-                }
-            }
-            out
-        }
+        2 | 6 => crate::mb_title::title(bytes, mode == 2),
         _ => {
             return Err(PhpError::ValueError(
                 "mb_convert_case(): Argument #2 ($mode) must be one of the MB_CASE_* constants"
@@ -327,12 +303,12 @@ fn map_first(bytes: &[u8], f: impl Fn(char) -> String) -> Vec<u8> {
     out
 }
 
-/// mb_ucfirst($string[, $encoding]): upper-case the first code point (PHP 8.4).
+/// mb_ucfirst($string[, $encoding]): title-case the first code point (PHP 8.4).
 pub fn mb_ucfirst(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
     let s = arg_str(args, "mb_ucfirst", ctx)?;
     require_utf8(args, 1, ctx, "mb_ucfirst", 2, "encoding")?;
     Ok(Zval::Str(PhpStr::new(map_first(s.as_bytes(), |c| {
-        c.to_uppercase().to_string()
+        php_types::icuio::title_case(c, true)
     }))))
 }
 
@@ -961,7 +937,7 @@ enum Codec {
     Utf8,
     Latin1,
     Utf16Be,
-    Utf16Le,
+    Utf16Le, Utf16, Utf32(crate::mb_utf32::Order), /** UCS-2 (BMP only); `true` = LE */ Ucs2(bool),
     /// mbstring's "HTML-ENTITIES" pseudo-encoding (mbfilter_htmlent.c): raw
     /// bytes are Latin-1 code points, `&…;` references decode to their
     /// character; encoding entitifies everything ≥ U+0080.
@@ -994,10 +970,13 @@ fn resolve_encoding(name: &[u8]) -> Option<Enc> {
         Some(Enc { codec: Codec::Ascii, canonical: "ASCII" })
     } else if eq(b"ISO-8859-1") || eq(b"latin1") || eq(b"ISO8859-1") {
         Some(Enc { codec: Codec::Latin1, canonical: "ISO-8859-1" })
-    } else if eq(b"UTF-16") || eq(b"UTF-16BE") {
+    } else if eq(b"UTF-16") { Some(Enc { codec: Codec::Utf16, canonical: "UTF-16" }) // BOM-aware, else BE
+    } else if eq(b"UTF-16BE") {
         Some(Enc { codec: Codec::Utf16Be, canonical: "UTF-16BE" })
     } else if eq(b"UTF-16LE") {
         Some(Enc { codec: Codec::Utf16Le, canonical: "UTF-16LE" })
+    } else if let Some(c) = [("UCS-2", false), ("UCS-2BE", false), ("UCS-2LE", true)].into_iter().find(|(l, _)| eq(l.as_bytes())) { Some(Enc { codec: Codec::Ucs2(c.1), canonical: c.0 })
+    } else if let Some((order, canonical)) = crate::mb_utf32::label(n) { Some(Enc { codec: Codec::Utf32(order), canonical })
     } else if eq(b"SJIS") || eq(b"Shift_JIS") || eq(b"SHIFT-JIS") {
         Some(Enc { codec: Codec::Rs(encoding_rs::SHIFT_JIS), canonical: "SJIS" })
     } else if eq(b"EUC-JP") || eq(b"EUCJP") {
@@ -1032,7 +1011,7 @@ thread_local! {
 
 /// Appende al risultato di un DECODE la sostituzione corrente per una
 /// sequenza malformata.
-fn push_subst_decode(out: &mut String) {
+pub(crate) fn push_subst_decode(out: &mut String) {
     match MB_SUBST.with(|c| c.get()) {
         -1 => {}
         cp if cp >= 0 => out.push(char::from_u32(cp as u32).unwrap_or('?')),
@@ -1613,7 +1592,9 @@ fn decode_bytes(codec: &Codec, bytes: &[u8]) -> String {
         }
         Codec::Latin1 => bytes.iter().map(|&b| b as char).collect(),
         Codec::Utf16Be => decode_utf16(bytes, true),
-        Codec::Utf16Le => decode_utf16(bytes, false),
+        Codec::Utf16Le => decode_utf16(bytes, false), Codec::Ucs2(le) => decode_utf16(bytes, !le),
+        Codec::Utf32(o) => crate::mb_utf32::decode(bytes, *o),
+        Codec::Utf16 => match bytes { [0xFF, 0xFE, r @ ..] => decode_utf16(r, false), [0xFE, 0xFF, r @ ..] => decode_utf16(r, true), _ => decode_utf16(bytes, true) },
         Codec::HtmlEnt => html_ent_decode(bytes),
         Codec::Big5 => big5_decode(bytes),
         Codec::Rs(e) => e.decode_without_bom_handling(bytes).0.into_owned(),
@@ -1742,8 +1723,10 @@ fn encode_str(codec: &Codec, s: &str) -> Vec<u8> {
             }
             out
         }
-        Codec::Utf16Be => s.encode_utf16().flat_map(|u| u.to_be_bytes()).collect(),
+        Codec::Utf16Be | Codec::Utf16 => s.encode_utf16().flat_map(|u| u.to_be_bytes()).collect(),
         Codec::Utf16Le => s.encode_utf16().flat_map(|u| u.to_le_bytes()).collect(),
+        Codec::Ucs2(le) => { let one = |cp: u32| (cp <= 0xFFFF).then(|| if *le { (cp as u16).to_le_bytes().to_vec() } else { (cp as u16).to_be_bytes().to_vec() }); s.chars().flat_map(|c| one(c as u32).unwrap_or_else(|| subst_encode_bytes(c as u32, one))).collect() }
+        Codec::Utf32(o) => s.chars().flat_map(|c| crate::mb_utf32::encode(c, *o)).collect(),
         Codec::HtmlEnt => html_ent_encode(s),
         Codec::Big5 => big5_encode(s),
         Codec::Rs(e) => {
@@ -1774,7 +1757,8 @@ fn validates(codec: &Codec, bytes: &[u8]) -> bool {
         Codec::Utf8 => std::str::from_utf8(bytes).is_ok(),
         Codec::Ascii => bytes.iter().all(|&b| b < 0x80),
         Codec::Latin1 => true,
-        Codec::Utf16Be | Codec::Utf16Le => bytes.len().is_multiple_of(2),
+        Codec::Utf16Be | Codec::Utf16Le | Codec::Utf16 | Codec::Ucs2(_) => bytes.len().is_multiple_of(2),
+        Codec::Utf32(o) => crate::mb_utf32::valid(bytes, *o),
         // The htmlent decoder never rejects input (bad references flush verbatim).
         Codec::HtmlEnt => true,
         Codec::Big5 => big5_validates(bytes),
@@ -1877,14 +1861,9 @@ fn iconv_encode(codec: &Codec, s: &str, ignore: bool, translit: bool) -> Option<
             Codec::Utf8 => Some(c.encode_utf8(&mut buf).as_bytes().to_vec()),
             Codec::Ascii => ((c as u32) < 0x80).then(|| vec![c as u8]),
             Codec::Latin1 => ((c as u32) <= 0xFF).then(|| vec![c as u8]),
-            Codec::Utf16Be => {
-                let mut u = [0u16; 2];
-                Some(c.encode_utf16(&mut u).iter().flat_map(|x| x.to_be_bytes()).collect())
-            }
-            Codec::Utf16Le => {
-                let mut u = [0u16; 2];
-                Some(c.encode_utf16(&mut u).iter().flat_map(|x| x.to_le_bytes()).collect())
-            }
+            Codec::Utf16Be | Codec::Utf16Le | Codec::Utf16 | Codec::Ucs2(_) => { let be = !matches!(codec, Codec::Utf16Le | Codec::Ucs2(true)); let mut u = [0u16; 2];
+                Some(c.encode_utf16(&mut u).iter().flat_map(|x| if be { x.to_be_bytes() } else { x.to_le_bytes() }).collect()) }
+            Codec::Utf32(o) => Some(crate::mb_utf32::encode(c, *o).to_vec()),
             // Unreachable from iconv() (rejected as a charset there); total anyway.
             Codec::HtmlEnt => Some(html_ent_encode(c.encode_utf8(&mut buf))),
             Codec::Big5 => {
@@ -1935,8 +1914,9 @@ pub fn iconv(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
     let translit = flags.windows(8).any(|w| w == b"TRANSLIT");
     // HTML-ENTITIES is an mbstring-only pseudo-encoding; iconv rejects it.
     let not_iconv = |e: Option<Enc>| e.filter(|e| !matches!(e.codec, Codec::HtmlEnt));
-    let from_enc = not_iconv(resolve_encoding(from.as_bytes()));
-    let to_enc = not_iconv(resolve_encoding(base));
+    let (wf, wt) = (crate::iconv_wide::wide(from.as_bytes()), crate::iconv_wide::wide(base));
+    let from_enc = not_iconv(resolve_encoding(from.as_bytes()).or_else(|| wf.as_ref().map(|_| Enc { codec: Codec::Utf8, canonical: "" })));
+    let to_enc = not_iconv(resolve_encoding(base).or_else(|| wt.as_ref().map(|_| Enc { codec: Codec::Utf8, canonical: "" })));
     let (Some(from_enc), Some(to_enc)) = (from_enc, to_enc) else {
         ctx.diags.push(php_types::Diag::Warning(format!(
             "iconv(): Wrong charset, conversion from \"{}\" to \"{}\" is not allowed",
@@ -1945,11 +1925,20 @@ pub fn iconv(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
         )));
         return Ok(Zval::Bool(false));
     };
-    let decoded = decode_bytes(&from_enc.codec, s.as_bytes());
+    let decoded = match wf.map(|w| w.decode(s.as_bytes())) {
+        None => decode_bytes(&from_enc.codec, s.as_bytes()),
+        Some(Ok(d)) => d,
+        Some(Err(e)) => {
+            let what = if matches!(e, crate::iconv_wide::DecodeErr::Incomplete) { "an incomplete multibyte character" } else { "an illegal character" };
+            ctx.diags.push(php_types::Diag::Notice(format!("iconv(): Detected {what} in input string")));
+            return Ok(Zval::Bool(false));
+        }
+    };
+    if let Some(w) = wt { return Ok(Zval::Str(PhpStr::new(w.encode(&decoded)))); }
     match iconv_encode(&to_enc.codec, &decoded, ignore, translit) {
         Some(out) => Ok(Zval::Str(PhpStr::new(out))),
         None => {
-            ctx.diags.push(php_types::Diag::Warning(
+            ctx.diags.push(php_types::Diag::Notice(
                 "iconv(): Detected an illegal character in input string".to_string(),
             ));
             Ok(Zval::Bool(false))

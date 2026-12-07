@@ -17,11 +17,11 @@ mod ctype;
 mod curl;
 mod date;
 mod dateparse;
+mod date_zone;
 mod encoding;
 mod env;
 mod html;
 mod html_utf8;
-mod idn;
 mod file;
 mod realpath_cache;
 mod format;
@@ -30,11 +30,15 @@ mod exif;
 mod fileinfo;
 mod gmp;
 mod grapheme;
+mod intl;
 mod image;
 mod json;
 mod math;
 mod mb_array;
 mod mbstring;
+mod mb_utf32;
+mod mb_title;
+mod iconv_wide;
 mod net;
 mod openssl;
 mod openssl_cipher;
@@ -438,10 +442,6 @@ pub fn registry() -> Registry {
     add(b"nl2br", string::nl2br);
     add(b"wordwrap", string::wordwrap);
     add(b"htmlspecialchars", html::htmlspecialchars);
-    add(b"idn_to_ascii", idn::idn_to_ascii);
-    add(b"normalizer_normalize", idn::normalizer_normalize);
-    add(b"normalizer_is_normalized", idn::normalizer_is_normalized);
-    add(b"idn_to_utf8", idn::idn_to_utf8);
     add(b"htmlspecialchars_decode", html::htmlspecialchars_decode);
     add(b"htmlentities", html::htmlentities);
     add(b"html_entity_decode", html::html_entity_decode);
@@ -512,16 +512,80 @@ pub fn registry() -> Registry {
     add(b"mb_internal_encoding", mbstring::mb_internal_encoding);
     add(b"mb_encode_numericentity", mbstring::mb_encode_numericentity);
     add(b"mb_decode_numericentity", mbstring::mb_decode_numericentity);
-    add(b"grapheme_strlen", grapheme::grapheme_strlen);
-    add(b"grapheme_substr", grapheme::grapheme_substr);
     add(b"grapheme_str_split", grapheme::grapheme_str_split);
-    add(b"grapheme_strpos", grapheme::grapheme_strpos);
-    add(b"grapheme_stripos", grapheme::grapheme_stripos);
-    add(b"grapheme_strrpos", grapheme::grapheme_strrpos);
-    add(b"grapheme_strripos", grapheme::grapheme_strripos);
-    add(b"grapheme_strstr", grapheme::grapheme_strstr);
-    add(b"grapheme_stristr", grapheme::grapheme_stristr);
-    add(b"grapheme_levenshtein", grapheme::grapheme_levenshtein);
+    add(b"__grapheme_extract", grapheme::grapheme_extract_host);
+    add(b"__gr_ascii", grapheme::gr_ascii);
+    add(b"__gr_count", grapheme::gr_count);
+    add(b"__gr_search", grapheme::gr_search);
+    add(b"__gr_substr", grapheme::gr_substr);
+    add(b"__gr_lev", grapheme::gr_lev);
+    // ext/intl over the system ICU (intl.rs → php_types::icuio); the classes
+    // and numfmt_*/collator_*/locale_* functions live in lower/prelude/intl.php.
+    add(b"intl_get_error_code", intl::intl_get_error_code);
+    add(b"intl_get_error_message", intl::intl_get_error_message);
+    add(b"intl_error_name", intl::intl_error_name);
+    add(b"intl_is_failure", intl::intl_is_failure);
+    add(b"__intl_err_raw", intl::intl_err_set);
+    add(b"__intl_status", intl::intl_status);
+    add(b"__intl_pe", intl::intl_pe);
+    add(b"__intl_err_get", intl::intl_err_get);
+    add(b"__intl_pos", intl::intl_pos);
+    add(b"__intl_str", intl::intl_str);
+    add(b"__intl_free", intl::intl_free);
+    add(b"__intl_clone", intl::intl_clone);
+    add(b"__intl_locale_default", intl::intl_locale_default);
+    add(b"__intl_loc_part", intl::intl_loc_part);
+    add(b"__intl_loc_disp", intl::intl_loc_disp);
+    add(b"__intl_loc_keywords", intl::intl_loc_keywords);
+    add(b"__intl_loc_iso3", intl::intl_loc_iso3);
+    add(b"__intl_obj_locale", intl::intl_obj_locale);
+    add(b"__numfmt_open", intl::numfmt_open);
+    add(b"__numfmt_format", intl::numfmt_format);
+    add(b"__numfmt_format_cur", intl::numfmt_format_cur);
+    add(b"__numfmt_parse", intl::numfmt_parse);
+    add(b"__numfmt_parse_cur", intl::numfmt_parse_cur);
+    add(b"__numfmt_attr", intl::numfmt_attr);
+    add(b"__numfmt_set_attr", intl::numfmt_set_attr);
+    add(b"__numfmt_text", intl::numfmt_text);
+    add(b"__numfmt_set_text", intl::numfmt_set_text);
+    add(b"__coll_open", intl::coll_open);
+    add(b"__coll_cmp", intl::coll_cmp);
+    add(b"__coll_attr", intl::coll_attr);
+    add(b"__coll_set_attr", intl::coll_set_attr);
+    add(b"__coll_sortkey", intl::coll_sortkey);
+    add(b"__intl_loc_rtl", intl::intl_loc_rtl);
+    add(b"__intl_accept", intl::intl_accept);
+    add(b"__trans_open", intl::trans_open);
+    add(b"__trans_rules", intl::trans_rules);
+    add(b"__trans_inverse", intl::trans_inverse);
+    add(b"__trans_id", intl::trans_id);
+    add(b"__trans_run", intl::trans_run);
+    add(b"__trans_ids", intl::trans_ids);
+    add(b"__datefmt_tz_ok", intl::datefmt_tz_ok);
+    add(b"__datefmt_open", intl::datefmt_open);
+    add(b"__datefmt_format", intl::datefmt_format);
+    add(b"__datefmt_wall", intl::datefmt_wall);
+    add(b"__datefmt_parse", intl::datefmt_parse);
+    add(b"__datefmt_get", intl::datefmt_get);
+    add(b"__datefmt_set", intl::datefmt_set);
+    add(b"__ichar", intl::ichar);
+    add(b"__ichar_cp", intl::ichar_cp);
+    add(b"__ichar_chr", intl::ichar_chr);
+    add(b"__ichar_prop", intl::ichar_prop);
+    add(b"__ichar_from_name", intl::ichar_from_name);
+    add(b"__ichar_version", intl::ichar_version);
+    add(b"__ichar_types", intl::ichar_types);
+    add(b"__spoof", intl::spoof);
+    add(b"__msgfmt", intl::msgfmt);
+    add(b"__brk", intl::brk);
+    add(b"__tz", intl::tz);
+    add(b"__cal", intl::cal);
+    add(b"__rb", intl::rb);
+    add(b"__intl_misc", intl::intl_misc);
+    add(b"__ucnv", intl::ucnv);
+    add(b"__norm", intl::norm);
+    add(b"__idn", intl::idn);
+    add(b"__datefmt_cal", intl::datefmt_cal);
     add(b"number_format", string::number_format);
     add(b"version_compare", string::version_compare);
     add(b"openssl_x509_parse", openssl::openssl_x509_parse);
@@ -735,9 +799,8 @@ const LOADED_EXTENSIONS: &[&[u8]] = &[
     // ext/fileinfo on the Rust detector (fileinfo.rs + prelude_fileinfo.php);
     // WP's wp_check_filetype_and_ext keys off extension_loaded('fileinfo').
     b"fileinfo",
-    // ext/intl subset: idn_to_ascii/idn_to_utf8 (idn.rs, native punycode) +
-    // normalizer_* (unicode-normalization) + prelude Normalizer class. The WP
-    // suite gates remove_accents' NFD test on `@requires extension intl`.
+    // ext/intl on the system ICU (intl.rs + prelude/intl.php). The WP suite
+    // gates remove_accents' NFD test on `@requires extension intl`.
     b"intl",
     // ext/xsl on the system libxslt (vm/xslt.rs + XSLTProcessor in the dom
     // prelude); WP_Test_XML_TestCase gates on class_exists('XSLTProcessor').

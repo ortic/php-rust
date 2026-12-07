@@ -239,6 +239,7 @@ fn encode_object(
         .props
         .iter()
         .filter_map(|(key, v)| {
+            if php_types::is_internal_slot(o.class_name.as_bytes(), key) { return None; }
             let (disp, vis) = php_types::unmangle_prop_key(key, &o.info);
             matches!(vis, PropVis::Public).then(|| (disp.to_vec(), v))
         })

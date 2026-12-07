@@ -513,7 +513,69 @@ impl Object {
 /// and the pure builtins (var_export/print_r/json) so the prelude's hidden
 /// handle prop stays invisible everywhere.
 pub fn is_opaque_handle_class(name: &[u8]) -> bool {
-    name.eq_ignore_ascii_case(b"gdimage") || name.eq_ignore_ascii_case(b"finfo")
+    name.eq_ignore_ascii_case(b"gdimage")
+        || name.eq_ignore_ascii_case(b"finfo")
+        // ext/intl (lower/prelude/intl.php): handle + error pair hidden.
+        || name.eq_ignore_ascii_case(b"numberformatter")
+        || name.eq_ignore_ascii_case(b"collator")
+        || name.eq_ignore_ascii_case(b"intldateformatter")
+        || name.eq_ignore_ascii_case(b"spoofchecker")
+        || name.eq_ignore_ascii_case(b"messageformatter")
+        || name.eq_ignore_ascii_case(b"intlbreakiterator")
+        || name.eq_ignore_ascii_case(b"intlrulebasedbreakiterator")
+        || name.eq_ignore_ascii_case(b"intlcodepointbreakiterator")
+        || name.eq_ignore_ascii_case(b"intltimezone")
+        || name.eq_ignore_ascii_case(b"intlcalendar")
+        || name.eq_ignore_ascii_case(b"intlgregoriancalendar")
+        || name.eq_ignore_ascii_case(b"resourcebundle")
+        || name.eq_ignore_ascii_case(b"intllistformatter")
+        || name.eq_ignore_ascii_case(b"intldatepatterngenerator")
+        || name.eq_ignore_ascii_case(b"uconverter")
+        || name.eq_ignore_ascii_case(b"intliterator")
+        || name.eq_ignore_ascii_case(b"intlpartsiterator")
+}
+
+/// Classes `serialize()` refuses: the opaque handle classes plus ext/intl's
+/// Transliterator (its public `$id` is not the whole native state).
+/// The opaque handle class that declared the mangled private property `key`
+/// (`\0Class\0name`), if any: a user subclass of an intl/gd class keeps its
+/// own properties visible while the base's native state stays hidden.
+pub fn hidden_prop_owner(key: &[u8]) -> Option<&[u8]> {
+    let rest = key.strip_prefix(b"\0")?;
+    let cls = &rest[..rest.iter().position(|&b| b == 0)?];
+    // Transliterator shows only its public `id`: the prelude's private `__`
+    // slots (native-handle bookkeeping) are hidden like an opaque class's.
+    let tr = cls == b"Transliterator" && rest[cls.len() + 1..].starts_with(b"__");
+    (tr || is_opaque_handle_class(cls)).then_some(cls)
+}
+
+/// A prelude-internal property slot: a hidden private one ([`hidden_prop_owner`])
+/// or a plain `__` slot of the Reflection classes (ReflectionFunction's `__info`…),
+/// which php's C objects don't have, so no dump/cast/encode shows it.
+pub fn is_internal_slot(class: &[u8], key: &[u8]) -> bool {
+    hidden_prop_owner(key).is_some()
+        || (key.starts_with(b"__") && class.len() >= 10 && class[..10].eq_ignore_ascii_case(b"reflection"))
+}
+
+pub fn is_unserializable_handle_class(name: &[u8]) -> bool {
+    is_opaque_handle_class(name) || name.eq_ignore_ascii_case(b"transliterator")
+}
+
+/// The opaque handle classes whose native object CAN be duplicated (their
+/// prelude `__clone` copies it): `clone` must not refuse them.
+pub fn is_cloneable_handle_class(name: &[u8]) -> bool {
+    name.eq_ignore_ascii_case(b"numberformatter")
+        || name.eq_ignore_ascii_case(b"intldateformatter")
+        || name.eq_ignore_ascii_case(b"spoofchecker")
+        || name.eq_ignore_ascii_case(b"messageformatter")
+        || name.eq_ignore_ascii_case(b"intlbreakiterator")
+        || name.eq_ignore_ascii_case(b"intlrulebasedbreakiterator")
+        || name.eq_ignore_ascii_case(b"intlcodepointbreakiterator")
+        || name.eq_ignore_ascii_case(b"intltimezone")
+        || name.eq_ignore_ascii_case(b"intldatepatterngenerator")
+        || name.eq_ignore_ascii_case(b"uconverter")
+        || name.eq_ignore_ascii_case(b"intlcalendar")
+        || name.eq_ignore_ascii_case(b"intlgregoriancalendar")
 }
 
 pub fn unmangle_prop_key<'a>(key: &'a [u8], info: &ObjectInfo) -> (&'a [u8], PropVis) {

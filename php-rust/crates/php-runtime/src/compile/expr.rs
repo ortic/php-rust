@@ -961,7 +961,8 @@ impl<'a> super::FnCompiler<'a> {
         let user_idx = hoisted(name).or_else(|| fallback.and_then(hoisted));
         // Builtins are always global, so resolve them — and the run-time dynamic
         // dispatch below — against the global-fallback name when present.
-        let bname: &[u8] = fallback.unwrap_or(name);
+        let (bname, lc): (&[u8], Vec<u8>) = (fallback.unwrap_or(name), fallback.unwrap_or(name).to_ascii_lowercase()); // function names are case-insensitive
+        let bname: &[u8] = if self.ctx.registry.contains_key(bname) { bname } else { &lc };
         if let Some(idx) = user_idx {
             // Named arguments are resolved to parameter slots at compile time
             // (the callee is known), PAR.
@@ -1013,9 +1014,9 @@ impl<'a> super::FnCompiler<'a> {
             // Only a *contiguous* combined list is expressible (a hole would
             // need the builtin's default value); anything else keeps the error.
             if let Some(pnames) = builtin_param_names(bname) {
-                if let Some(combined) = reorder_named_args(bname, args, named, pnames) {
-                    return self.call(name, fallback, &combined, &[]);
-                }
+                let scratch = super::named_defaults::skipped_out_param(bname, args.len(), named, pnames).map(|oi| (oi, self.alloc_temp()));
+                let r = reorder_named_args(bname, args, &super::named_defaults::with_scratch(named, scratch, pnames, args.first().map_or(0, |a| a.line)), pnames).map(|c| self.call(name, fallback, &c, &[]));
+                if scratch.is_some() { self.free_temp(); } if let Some(r) = r { return r; }
             }
             // Not a builtin at all: a user function declared in another unit
             // (Laravel's `rescue(..., report: false)` from Composer `files`).
@@ -1324,7 +1325,7 @@ impl<'a> super::FnCompiler<'a> {
                 // ones. Only the global-namespace call (no fallback) may bind
                 // the builtin op directly (a global redeclaration is a PHP
                 // fatal, so that binding can never be shadowed).
-                if let Some(fb) = fallback {
+                if let Some(fb) = fallback.map(|_| bname) {
                     if args.iter().any(|a| matches!(a.kind, ExprKind::Spread(_))) {
                         self.build_args_array(args)?;
                         self.emit(Op::CallNsFallbackArgs {
@@ -2362,11 +2363,11 @@ impl<'a> super::FnCompiler<'a> {
                     Some(case) => {
                         self.emit(Op::EnumCase { class: cid, case });
                     }
+                    // Unknown here: a run-time lookup ("Undefined constant"), so guarded
+                    // reads like `defined('C::X') && C::X` still compile.
                     None => {
-                        return Err(CompileError::Unsupported(format!(
-                            "class constant `{}` (undefined here, or an enum case)",
-                            String::from_utf8_lossy(name)
-                        )))
+                        self.push_class_value(class)?;
+                        self.emit(Op::ClassConstFromValue { name: name.into() });
                     }
                 },
             },

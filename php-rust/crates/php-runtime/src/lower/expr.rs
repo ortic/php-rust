@@ -106,7 +106,7 @@ impl<'f> Lowerer<'f> {
                 UnaryPostfixOperator::PostDecrement(_) => self.lower_incdec(u.operand, false, false, line)?,
             },
 
-            Expression::Assignment(a) => {
+            Expression::Assignment(a) => { if let Some(e) = self.clone_of_assignment(a, line)? { return Ok(e); } // `clone $s ??= x`
                 // `$target = &$source`: reference binding (step 11a). Detect it
                 // up front — `&$source` would otherwise reach the rejected
                 // reference operator. Only bare-variable targets and sources are

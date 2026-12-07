@@ -20,6 +20,7 @@ pub mod idmap;
 pub mod realpath_cache;
 pub mod tz;
 pub mod gdio;
+pub mod icuio;
 pub mod big5;
 pub mod fsown;
 pub mod html4;
@@ -33,7 +34,7 @@ mod zval;
 pub use array::{ArrayAppendError, Key, LeafWrite, PhpArray};
 pub use diag::{Diag, Diags, PhpError};
 pub use generator::{GenKey, GenState, GenStatus};
-pub use object::{is_opaque_handle_class, mangle_prop_key, prop_display_name, unmangle_prop_key, GcMark, LazyKind, ObjRare, Object, ObjectInfo, PropVis, Props, PropsLayout, WalkMark};
+pub use object::{hidden_prop_owner, is_internal_slot, is_cloneable_handle_class, is_opaque_handle_class, is_unserializable_handle_class, mangle_prop_key, prop_display_name, unmangle_prop_key, GcMark, LazyKind, ObjRare, Object, ObjectInfo, PropVis, Props, PropsLayout, WalkMark};
 pub use object::{free_object_id, reset_freed_object_ids, take_freed_object_id};
 pub use stream::{
     open_data_stream, open_file_stream, open_php_stream, DirHandle, ResKind, Resource, Stream, StreamBackend,

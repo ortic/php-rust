@@ -13,6 +13,7 @@ final class HashContext {
     public $__buf = '';
     public $__key = null;
 }
+function get_extension_funcs(string $extension): array|false { return extension_loaded($extension) ? __ext_funcs($extension) : false; }
 function hash_init($algo, $flags = 0, $key = '') {
     try { hash($algo, ''); } catch (ValueError $e) {
         // hash_init()'s message has no trailing `, "x" given` (unlike hash()).
@@ -523,14 +524,16 @@ final class WeakReference {
     // NOT keep the referent alive, so get() returns the object while a strong
     // reference exists elsewhere and null once it is collected (true weakness).
     private $__h;
-    private function __construct() {}
+    public function __construct() {
+        throw new Error('Direct instantiation of WeakReference is not allowed, use WeakReference::create instead');
+    }
     public static function create($object) {
         if (!is_object($object)) {
             $t = gettype($object);
             $t = ["integer" => "int", "double" => "float", "boolean" => "bool", "NULL" => "null"][$t] ?? $t;
             throw new TypeError("WeakReference::create(): Argument #1 (\$object) must be of type object, $t given");
         }
-        $ref = new self();
+        $ref = __reflect_new_no_ctor('WeakReference');
         $ref->__h = __weak_create($object);
         return $ref;
     }
@@ -712,21 +715,3 @@ function preg_replace_callback_array($pattern, $subject, $limit = -1, &$count = 
 }
 function is_countable($value) { return is_array($value) || $value instanceof Countable; }
 
-// ext/intl's Normalizer (subset): the FORM_* constants use ICU's values and
-// the static methods delegate to the normalizer_* builtins (idn.rs).
-class Normalizer {
-    const FORM_D  = 4;
-    const FORM_KD = 8;
-    const FORM_C  = 16;
-    const FORM_KC = 32;
-    const NFD  = 4;
-    const NFKD = 8;
-    const NFC  = 16;
-    const NFKC = 32;
-    public static function normalize($string, $form = self::FORM_C) {
-        return normalizer_normalize($string, $form);
-    }
-    public static function isNormalized($string, $form = self::FORM_C) {
-        return normalizer_is_normalized($string, $form);
-    }
-}

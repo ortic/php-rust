@@ -80,8 +80,9 @@ mod coroutines;
 mod dom;
 pub mod cli_stream;
 mod exceptions;
-mod arg_slot; mod lazy_access; mod proc_env; mod class_fp; mod field_plain; mod gc_probe; mod hint_memo; mod hot; mod ic_scoped; mod seed_index; mod aa_through;
-mod preg_args; mod openssl_out; mod highlight; mod unset_dyn; // S-194 C4, N2, P1, T1, B2, C3b
+mod arg_slot; mod global_slots; mod lazy_access; mod proc_env; mod class_fp; mod field_plain; mod gc_probe; mod hint_memo; mod hot; mod ic_scoped; mod seed_index; mod aa_through;
+mod preg_args; mod openssl_out; mod highlight; mod unset_dyn; mod deprecated_attr; mod ext_table; mod intl_zpp; mod hidden_methods;
+mod null_arg; // S-194 C4, N2, P1, T1, B2, C3b
 pub(crate) mod builtin_fast;
 pub(crate) mod call_bind;
 mod xmlparser;
@@ -753,8 +754,9 @@ pub fn vm_new<'m>(
         last_error: None,
         exception_handlers: Vec::new(),
         error_handlers: Vec::new(),
-        in_error_handler: false,
+        in_error_handler: None,
         final_flush: false,
+        diag_from_caller: None,
         suppress_depth: 0,
         suppress_marks: Vec::new(),
         silence_saved: Vec::new(),
@@ -931,6 +933,9 @@ pub fn vm_new<'m>(
     // qualified (the lowering's engine-constant fold is for global names).
     vm.constants.insert(b"Dom\\HTML_NO_DEFAULT_NS".to_vec(), Zval::Long(2_147_483_648));
     vm.frames.push(Frame::new(&module.main, module));
+    if !vm.seed_globals.is_empty() {
+        vm.reserve_main_hidden_slots();
+    }
     vm
 }
 
@@ -3209,14 +3214,18 @@ pub struct Vm<'m> {
     /// `restore_error_handler` pops; `set_error_handler` pushes and returns the
     /// previously-active handler.
     error_handlers: Vec<(Zval, i64)>,
-    /// Re-entrancy guard: while a user error handler is running, a diagnostic it
-    /// raises is *not* routed back into the handler (it default-renders instead).
-    in_error_handler: bool,
+    /// Re-entrancy guard: the `error_handlers` depth when the running user
+    /// error handler was entered. Like Zend (which clears the handler slot for
+    /// the call), a diagnostic it raises reaches only a handler it installed
+    /// itself (deeper than this); otherwise it default-renders.
+    in_error_handler: Option<usize>,
     /// Set true once `run()` returns (in [`run_module`]): the final flush,
     /// `render_fatal`, and shutdown destructors must render raw and never call a
     /// user error handler. Load-bearing guard in [`Vm::raise_diagnostic`].
     /// WP-77.6.5.2.3: Made pub for worker-pool integration (php-server).
     pub final_flush: bool,
+    /// While frame N is on top, attribute its diagnostics to its caller (`#[\Deprecated]` prologue, vm/deprecated_attr.rs).
+    pub(crate) diag_from_caller: Option<usize>,
     /// `@` error-suppression nesting depth (step 48). The silencing itself
     /// happens through `error_level` (Zend's BEGIN_SILENCE masks
     /// EG(error_reporting) with E_FATAL_ERRORS = 4437); the depth only tracks
@@ -3876,7 +3885,7 @@ impl<'m> Vm<'m> {
         self.exception_handlers.clear();
         self.error_handlers.clear();
         self.last_error = None;
-        self.in_error_handler = false;
+        self.in_error_handler = None;
         self.final_flush = false;
         // NOTE: DO NOT reset uncaught_throwable (AMEND-2: Pedersen binding R1 from WP-76)
         // Exception state must persist until M3 handler reads/logs it
@@ -5698,27 +5707,32 @@ impl<'m> Vm<'m> {
         // usually declines it) — only the default render is swallowed, which
         // `raise_diagnostic` gates on `suppress_depth` itself. `Op::SuppressEnd`
         // flushes any leftovers before dropping them.
+        // The whole pending batch is consumed BEFORE any dispatch: a user
+        // handler may echo (re-entering `flush_diags`), and a nested flush must
+        // only see diags the handler itself raises — not this batch's later
+        // ones, which would render by default while the handler is active
+        // (two null-arg deprecations of one call both reach the handler).
         while self.diags_rendered < self.diags.len() {
-            // Map each built-in diagnostic to its E_* number, then route through the
-            // shared chokepoint. The message is cloned and `diags_rendered` advanced
-            // *before* dispatch: a user handler may itself echo (re-entering
-            // `flush_diags`), so this diag must already be consumed.
-            let (errno, message) = match &self.diags[self.diags_rendered] {
-                Diag::Warning(m) => (2, m.clone()),     // E_WARNING
-                Diag::Notice(m) => (8, m.clone()),      // E_NOTICE
-                Diag::Deprecated(m) => (8192, m.clone()), // E_DEPRECATED
-            };
-            // §3.13 (A-ST-103-4): a diag stamped at enqueue renders with ITS
-            // line (the reading op's), not the flush point's.
-            let idx = self.diags_rendered;
-            let at = self
-                .diag_line_marks
-                .iter()
-                .find(|(i, _)| *i == idx)
-                .map(|(_, l)| *l)
-                .unwrap_or(line);
-            self.diags_rendered += 1;
-            self.raise_diagnostic(errno, &message, at)?;
+            let start = self.diags_rendered;
+            let end = self.diags.len();
+            let batch: Vec<(i64, String, Line)> = (start..end)
+                .map(|idx| {
+                    // Map each built-in diagnostic to its E_* number.
+                    let (errno, message) = match &self.diags[idx] {
+                        Diag::Warning(m) => (2, m.clone()),     // E_WARNING
+                        Diag::Notice(m) => (8, m.clone()),      // E_NOTICE
+                        Diag::Deprecated(m) => (8192, m.clone()), // E_DEPRECATED
+                    };
+                    // §3.13 (A-ST-103-4): a diag stamped at enqueue renders with
+                    // ITS line (the reading op's), not the flush point's.
+                    let at = self.diag_line_marks.iter().find(|(i, _)| *i == idx).map(|(_, l)| *l).unwrap_or(line);
+                    (errno, message, at)
+                })
+                .collect();
+            self.diags_rendered = end;
+            for (errno, message, at) in batch {
+                self.raise_diagnostic(errno, &message, at)?;
+            }
         }
         // Marks for consumed diags are dead — drop them (the vec stays tiny:
         // only line-known sites stamp, and only until the next flush).
@@ -5842,7 +5856,7 @@ impl<'m> Vm<'m> {
             // real stderr on CLI (immediately, outside the ob stack).
             let de_stderr = self.ini.display_errors_stderr();
             let to_stderr = de_stderr && !self.web;
-            if !de_stderr && !self.ini.get_bool(b"display_errors") {
+            if !de_stderr && !self.ini.display_errors_on() {
                 return Ok(());
             }
             // error_prepend_string/error_append_string wrap every displayed
@@ -5912,7 +5926,8 @@ impl<'m> Vm<'m> {
                 .unwrap_or(false)
                 || f.func.file.as_ref() == b"prelude"
         };
-        let mut fi = self.frames.len() - 1;
+        let top = self.frames.len() - 1;
+        let mut fi = if top > 0 && self.diag_from_caller == Some(top) { top - 1 } else { top };
         while fi > 0 && is_prelude(&self.frames[fi]) {
             fi -= 1;
         }
@@ -5939,7 +5954,7 @@ impl<'m> Vm<'m> {
     /// that throws propagates as `Err`. `error_reporting` does NOT gate routing — the
     /// handler is invoked even under `error_reporting(0)`.
     fn route_to_handler(&mut self, errno: i64, message: &str, line: Line) -> Result<Option<bool>, PhpError> {
-        let active = if !self.final_flush && !self.in_error_handler {
+        let active = if !self.final_flush && self.in_error_handler.is_none_or(|floor| self.error_handlers.len() > floor) {
             self.error_handlers
                 .last()
                 // `set_error_handler(null, …)` pushes a null entry: the engine
@@ -5961,9 +5976,15 @@ impl<'m> Vm<'m> {
             Zval::Str(PhpStr::new(hfile)),
             Zval::Long(hline as i64),
         ];
-        self.in_error_handler = true;
+        let floor = self.error_handlers.len();
+        let outer = self.in_error_handler.replace(floor);
         let r = self.call_callable(handler, args);
-        self.in_error_handler = false;
+        self.in_error_handler = outer;
+        // A handler left installed by the running one replaces it (Zend drops
+        // the original): what lies under the new one is "no handler".
+        if self.error_handlers.len() > floor {
+            self.error_handlers[floor - 1].0 = Zval::Null;
+        }
         let r = r?; // the handler threw — propagate to the faulting statement.
         // Oracle-confirmed: ONLY a literal boolean `false` lets the default handler
         // run; `null` (incl. no return), `0`, `''` — anything else — suppresses.
@@ -7092,7 +7113,9 @@ impl<'m> Vm<'m> {
         if !delta.new_slots.is_empty() {
             self.seed_globals.extend_from_slice(&delta.new_slots);
             if let Some(main_frame) = self.frames.first_mut() {
-                main_frame.slots.resize_with(self.seed_globals.len(), || Zval::Undef);
+                if main_frame.slots.len() < self.seed_globals.len() {
+                    main_frame.slots.resize_with(self.seed_globals.len(), || Zval::Undef);
+                }
             }
         }
         // Fold the unit's new traits into the cross-unit trait image (a trait file
@@ -7813,12 +7836,14 @@ impl<'m> Vm<'m> {
                     }
                     // Opaque handle classes (GdImage) dump with no properties,
                     // like their internal counterparts: a synthetic empty
-                    // debug-info entry hides the prelude's `$__h`.
-                    if is_opaque_handle_class(o.borrow().class_name.as_bytes()) {
+                    // debug-info entry hides the prelude's `$__h` (unless the
+                    // class models ext's get_debug_info, e.g. break iterators).
+                    let has_debug = resolve_method_runtime(&self.classes, cid, b"__debugInfo").is_some();
+                    if !has_debug && is_opaque_handle_class(o.borrow().class_name.as_bytes()) {
                         map.insert(id, Zval::Array(Rc::new(PhpArray::new())));
                         continue;
                     }
-                    if resolve_method_runtime(&self.classes, cid, b"__debugInfo").is_some() {
+                    if has_debug {
                         let res = self.call_method_sync(v.clone(), b"__debugInfo", Vec::new())?;
                         if let Zval::Array(a) = &res {
                             for (_, val) in a.iter() {
@@ -9307,30 +9332,6 @@ impl<'m> Vm<'m> {
 
 
 
-    /// Resolve (or create) the bottom-frame slot for global `$name` at run
-    /// time — the `$GLOBALS[$name] = v` dynamic write path. A created slot
-    /// joins the cross-unit registry, so later units' `$GLOBALS['name']` and
-    /// `global $name` lower onto the same cell.
-    fn global_slot_by_name(&mut self, name: &[u8]) -> usize {
-        if let Some(i) = self.seed_globals.iter().position(|n| n.as_ref() == name) {
-            return i;
-        }
-        // A main-only run has an empty registry: seed it from the main func's
-        // own slot names first so indices line up.
-        if self.seed_globals.is_empty() {
-            self.seed_globals =
-                self.frames[0].func.slot_names.iter().map(|n| n.clone()).collect();
-            if let Some(i) = self.seed_globals.iter().position(|n| n.as_ref() == name) {
-                return i;
-            }
-        }
-        let i = self.seed_globals.len();
-        self.seed_globals.push(name.to_vec().into_boxed_slice());
-        if let Some(f) = self.frames.first_mut() {
-            f.slots.resize_with(self.seed_globals.len(), || Zval::Undef);
-        }
-        i
-    }
 
 
 
@@ -9653,6 +9654,7 @@ impl<'m> Vm<'m> {
                 }
             }
         }
+        order.retain(|n| !php_types::is_internal_slot(&self.classes[cid].name, n));
         let b = o.borrow();
         let mut out: Vec<(Box<[u8]>, PropIterEntry)> = Vec::new();
         for name in &order {
@@ -9770,6 +9772,7 @@ impl<'m> Vm<'m> {
             }
         }
         let mut arr = PhpArray::new();
+        order.retain(|n| !php_types::is_internal_slot(&self.classes[cid].name, n));
         for name in &order {
             // The scope's view of the declared name: its resolved slot, a plain
             // dynamic slot (a parent's private is invisible here), or denied.
@@ -11354,6 +11357,17 @@ impl<'m> Vm<'m> {
                     // produce "10", not true: symfony's
                     // addCacheControlDirective(bool|string) relies on it).
                     use crate::hir::ScalarType as St;
+                    // zend_verify_weak_scalar_type_hint: a string given to a
+                    // union holding BOTH int and float takes the type
+                    // is_numeric_string reports ("12.5" → 12.5, " 3.0 " → 3.0).
+                    let has = |s: St| members.iter().any(|k| matches!(k, HintKind::Scalar(m) if *m == s));
+                    if let (Zval::Str(s), true) = (v, has(St::Int) && has(St::Float)) {
+                        match php_types::numstr::parse_numeric(s.as_bytes()) {
+                            Some(php_types::numstr::Num::Long(l)) => return Ok(Zval::Long(l)),
+                            Some(php_types::numstr::Num::Double(d)) => return Ok(Zval::Double(d)),
+                            None => {}
+                        }
+                    }
                     for want in [St::Int, St::Float, St::String, St::Bool] {
                         if !members.iter().any(|k| matches!(k, HintKind::Scalar(s) if *s == want))
                         {
@@ -11522,7 +11536,7 @@ impl<'m> Vm<'m> {
             || self
                 .linked_functions
                 .contains_key(LcKey::new(name).as_slice())
-            || self.registry.get(name).is_some()
+            || self.registry.get(name).or_else(|| self.registry.get(name.to_ascii_lowercase().as_slice())).is_some()
             || host_builtin_canonical(name).is_some()
             || host_builtin_ref_first(name).is_some()
             // Builtins with by-ref *output* parameters (preg_match's &$matches,
@@ -13532,7 +13546,12 @@ impl<'m> Vm<'m> {
         if !self.instance_of(cid, throwable_id) {
             return;
         }
-        let top = self.frames.len() - 1;
+        // A throwable created inside a prelude (internal) function takes the
+        // location of the nearest user frame, like one created in C.
+        let top = (0..self.frames.len())
+            .rev()
+            .find(|&i| self.frames[i].func.file.as_ref() != b"prelude")
+            .unwrap_or(self.frames.len() - 1);
         let line = self.cur_line(top);
         // The throwable's file is the defining file of the function where it was
         // constructed (`new` site), not the entry module — so `getFile()` and the
@@ -13632,7 +13651,7 @@ impl<'m> Vm<'m> {
             s.extend_from_slice(fname);
             s.push(b'(');
             let joined =
-                frame_args.iter().map(format_bt_arg).collect::<Vec<_>>().join(", ");
+                frame_args.iter().map(|a| format_bt_arg(a, self.bt_str_max())).collect::<Vec<_>>().join(", ");
             s.extend_from_slice(joined.as_bytes());
             s.extend_from_slice(b")\n");
 
@@ -14048,6 +14067,13 @@ impl<'m> Vm<'m> {
                 SilentOut::Verdict(b) => return Ok(DimIsLeaf::Verdict(b)),
                 SilentOut::Object(obj, at) => {
                     if !self.object_implements(&obj, b"arrayaccess") {
+                        // ext/intl's ResourceBundle has no has_dimension: Zend's
+                        // zend_bad_array_access.
+                        if let Some(o) = deref_object(&obj) {
+                            if o.borrow().class_name.as_bytes().eq_ignore_ascii_case(b"resourcebundle") {
+                                return Err(PhpError::Error("Cannot use object of type ResourceBundle as array".into()));
+                            }
+                        }
                         return Ok(DimIsLeaf::Missing);
                     }
                     if at + 1 == keys.len() {
@@ -14934,6 +14960,7 @@ host_builtins! {
     b"__highlight" => vm.ho_highlight(args),
     b"__unset_var" => vm.ho_unset_var(args),
     b"__var_dyn_quiet" => vm.ho_var_dyn_quiet(args),
+    b"__deprecated_fn" => vm.ho_deprecated_fn(args), b"__ext_funcs" => vm.ho_ext_table(0, args), b"__ext_classes" => vm.ho_ext_table(1, args), b"__ext_of" => vm.ho_ext_table(2, args),
     b"__static_prop_quiet" => vm.ho_static_prop_quiet(args),
     b"token_name" => vm.ho_token_name(args),
     b"array_map" => vm.ho_array_map(args),
@@ -15444,7 +15471,7 @@ fn allowed_targets_str(flags: i64) -> String {
 /// Format one argument the way `debug_print_backtrace` does: scalars literal,
 /// a string single-quoted and truncated to 15 bytes + `...`, arrays as `Array`,
 /// objects/closures/generators as `Object(Class)`, resources as `Resource id #N`.
-fn format_bt_arg(v: &Zval) -> String {
+fn format_bt_arg(v: &Zval, max: usize) -> String {
     match v {
         Zval::Undef | Zval::Null | Zval::ArgPlace(_) => "NULL".to_string(),
         Zval::Bool(true) => "true".to_string(),
@@ -15453,8 +15480,8 @@ fn format_bt_arg(v: &Zval) -> String {
         Zval::Double(d) => String::from_utf8_lossy(&php_types::dtoa::double_to_precision(*d, 14)).into_owned(),
         Zval::Str(s) => {
             let b = s.as_bytes();
-            let shown = if b.len() > 15 {
-                format!("{}...", String::from_utf8_lossy(&b[..15]))
+            let shown = if b.len() > max {
+                format!("{}...", String::from_utf8_lossy(&b[..max]))
             } else {
                 String::from_utf8_lossy(b).into_owned()
             };
@@ -15466,7 +15493,7 @@ fn format_bt_arg(v: &Zval) -> String {
         Zval::Generator(_) => "Object(Generator)".to_string(),
         Zval::Resource(r) => format!("Resource id #{}", r.borrow().id),
         Zval::WeakHandle(_) => "Object(WeakReference)".to_string(),
-        Zval::Ref(rc) => format_bt_arg(&rc.borrow()),
+        Zval::Ref(rc) => format_bt_arg(&rc.borrow(), max),
     }
 }
 
@@ -18698,7 +18725,9 @@ fn apply_cast(kind: CastKind, a: &Zval, d: &mut Diags) -> Zval {
             Zval::Object(o) => {
                 let ob = o.borrow();
                 let mut arr = PhpArray::new();
-                for (key, val) in ob.props.iter() {
+                // An opaque handle class (GdImage, NumberFormatter) casts to [].
+                let opaque = is_opaque_handle_class(ob.class_name.as_bytes());
+                for (key, val) in ob.props.iter().filter(|(k, _)| !opaque && !php_types::is_internal_slot(ob.class_name.as_bytes(), k)) {
                     // An uninitialized typed property is absent from the cast.
                     if matches!(val, Zval::Undef) {
                         continue;

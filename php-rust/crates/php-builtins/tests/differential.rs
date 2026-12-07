@@ -12,6 +12,12 @@ use php_builtins::registry;
 use php_runtime::run_source_with;
 
 const CORPUS: &[&str] = &[
+    // zend.exception_string_param_max_len bounds the string args a trace shows
+    "function f($s) { throw new Exception; } foreach ([0, 4, 15] as $m) { ini_set('zend.exception_string_param_max_len', (string)$m); try { f('abcdefghijklmnopqrstu'); } catch (Exception $e) { echo strstr($e->getTraceAsString(), 'f('), \"\\n\"; } }",
+    // function names are case-insensitive: static, namespaced, spread, dynamic and callback calls of builtins
+    "namespace N { echo STRLEN('ab'), Count([1]), StrRev(...['xy']), \\StrToUpper('q'); } namespace { $f = 'StrToUpper'; echo $f('w'), Call_User_Func('STRREV', 'abc'), array_map('UCFirst', ['z'])[0]; var_dump(function_exists('STRLEN'), is_callable('Print_R')); Print_R([1]); }",
+    // anonymous class names: parent, else first interface, else `class` (zend_generate_anon_class_name)
+    "namespace N; interface I {} foreach ([new class extends \\ArrayObject {}, new class implements \\Countable, I { function count(): int { return 0; } }, new class implements I {}, new class {}] as $o) { echo strtok(get_class($o), \"\\0\"), (new \\ReflectionClass($o))->isAnonymous() ? '+' : '-', ' '; }",
     // var_dump scalars + int/float result types
     "var_dump(42);",
     "var_dump(-7);",
@@ -82,6 +88,100 @@ const CORPUS: &[&str] = &[
     r#"preg_match_all('/\B@(\w+)([ \t]*)(\( ( [\S\s]*? ) \))?/x', "@foreach (\$a as \$b) @if(\$c)", $m); echo json_encode($m); preg_match_all('/[# ]+/x', 'a #b', $m); echo json_encode($m);"#,
     // named groups + numbered/relative subroutine calls (Blade component tags)
     r#"var_dump(preg_match('/(?<n>a)(\((?:(?>[^()]+)|(?-1))*\))(x)?/', 'a(b(c)d)', $m)); echo json_encode($m); var_dump(preg_match('/(?<n>a)(\((?:[^()]|(?2))*\))/', 'a(())', $m)); echo json_encode($m);"#,
+    // byte $offset into a non-/u subject with high bytes (Carbon isoFormat \G walk)
+    r#"var_dump(preg_match('/\G(M|D)/', "年M月D日", $m, PREG_OFFSET_CAPTURE, 7)); var_dump($m); var_dump(preg_match_all('/a*/', "\xe9aaab", $m, PREG_OFFSET_CAPTURE, 1)); var_dump($m); var_dump(preg_match_all('/a/', 'aa', $m, 0, 9), $m, preg_last_error());"#,
+    // `clone $s ??= x` is `clone ($s ??= x)`; preg_match skipping &$matches by name
+    r#"class K { private $tr; function g() { static $s; $this->tr ??= clone $s ??= new ArrayObject([2]); return [$this->tr !== $s, count($s)]; } } var_dump((new K)->g()); $x = null; $y = clone $x ??= new ArrayObject([9]); var_dump($x !== $y); var_dump(preg_match('/\G(b)/', "ab", offset: 1), preg_match_all('/b/', "abab", offset: 2), preg_match('/b/', "abab", flags: PREG_OFFSET_CAPTURE, offset: 2));"#,
+    // a weak-mode coercion deprecation is reported on the callee's declaration line
+    r#"set_error_handler(function ($n, $m, $f, $l) { echo "$m @$l\n"; return true; });
+    function _of(int|string $v) {
+        return $v;
+    }
+    var_dump(_of(1.5));"#,
+    // (?n) / n modifier, dynamic preg_match with &$m in a spread, refs survive array spread, setTime microseconds
+    r#"var_dump(preg_match("/(a)(?<x>b)/n", "ab", $m), $m, preg_match("/(?n)(a)|(?-n)(b)/", "b", $m2), $m2, preg_match("/(?n:(a))(b)/", "ab", $m3), $m3); $f = 'preg_match'; $args = ['/(b)/', 'abc', &$mm, PREG_OFFSET_CAPTURE]; var_dump($f(...$args), $mm); $x = 1; $a = [&$x, 2]; $b = [...$a]; $b[0] = 5; var_dump($x); echo (new DateTime('2024-01-01'))->setTime(1, 2, 3, 1500000)->format('H:i:s.u');"#,
+    // zone abbreviations and zone tokens inside date strings (timelib's table)
+    r#"foreach (['2017-07-12 10:00 CET', '2017-07-12 10:00 cest', '2017-07-12 10:00 (PDT)', '2017-01-12 10:00 America/New_York', '2017-07-12 10:00 GMT-0330', '2017-05-12 23:11:00 GMT+2', '2017-07-12 Europe/Paris +1 day'] as $s) { $d = new DateTime($s); echo $d->format('c e T I'), ' ', strtotime($s), "\n"; } $z = new DateTimeZone('est'); echo $z->getName(), ' ', $z->getOffset(new DateTime('@0')), "\n";"#,
+    // defined()/constant() accept one leading namespace separator
+    r#"const _K = 3; var_dump(defined('\PHP_VERSION'), defined('\_K'), defined('\\'), constant('\PHP_EOL') === PHP_EOL, constant('\_K'));"#,
+    // #[\Deprecated] on functions, methods and closures: E_USER_DEPRECATED at the caller's line
+    r#"set_error_handler(function ($n, $m, $f, $l) { echo "$n $m @$l\n"; return true; });
+    #[\Deprecated] function a() { echo "a\n"; }
+    #[\Deprecated("use b2", since: "1.2")] function b() {}
+    #[\Deprecated(message: "")] function e() {}
+    class K { #[\Deprecated(since: "x")] public function m() { return function () { return #[\Deprecated] function () {}; }; } }
+    a(); b(); e();
+    $c = (new K)->m(); $c()(); function h() { (#[\Deprecated] function () {})(); } h();"#,
+    // #[\Deprecated] generators report at the call (before the body runs); arrow functions keep their attributes
+    r#"set_error_handler(function ($n, $m, $f, $l) { echo "$n $m @$l\n"; return true; });
+    #[\Deprecated(since: "2")] function g() { echo "body\n"; yield 1; }
+    #[Attribute] class A { function __construct(public $v = 0) {} }
+    $gen = g(); echo "made\n"; foreach ($gen as $v) echo $v, "\n";
+    function h() { $f = #[A(5)] #[\Deprecated("x")] fn($x) => $x * 2; echo $f(4), "\n"; foreach ((new ReflectionFunction($f))->getAttributes() as $a) echo $a->getName(), "\n"; } h();"#,
+    // #[\Deprecated] class constants raise on every read (not via Reflection); internal ones are E_DEPRECATED
+    r#"set_error_handler(function ($n, $m, $f, $l) { echo "$n $m @$l\n"; return true; });
+    class K { #[\Deprecated("use B")] const A = 1; #[\Deprecated(since: "2")] public const C = self::A + 1; const B = 2; }
+    interface I { #[\Deprecated] const X = 'x'; }
+    var_dump(K::A, K::C, I::X); $k = 'K'; var_dump($k::A, constant('K::A'), defined('K::A'));
+    $r = new ReflectionClassConstant('K', 'A'); var_dump($r->isDeprecated(), $r->getValue());
+    echo DateTime::RFC7231, "\n"; var_dump((new ReflectionClassConstant('DateTimeInterface', 'RFC7231'))->isDeprecated());"#,
+    // Reflection objects show only php's props (name/class): the prelude's `__` slots stay hidden everywhere
+    r#"function f(int $a = 1, string ...$r): ?int { return 1; }
+$rf = new ReflectionFunction('f'); $p = $rf->getParameters()[0];
+print_r($rf); echo "\n"; var_export($rf); echo "\n"; var_dump($p, $p->getType(), (new ReflectionClass('ArrayObject'))->getMethod('count'));
+var_dump((array)$p, get_object_vars($p->getType())); echo json_encode([$p, $rf->getReturnType()]), "\n";
+foreach ($rf as $k => $v) echo "it $k\n";
+print_r(new ReflectionClassConstant("DateTimeInterface", "ATOM")); echo "\n";
+$r = new ReflectionFunction('strlen'); var_dump($r); var_dump((array)$r); echo json_encode($r), "\n"; var_dump(get_object_vars($r));
+$m = new ReflectionMethod('ArrayObject', 'count'); var_dump($m);
+var_dump(new ReflectionClass('ArrayObject'), new ReflectionProperty('Exception', 'message'));"#,
+    // ReflectionMethod::$class is the DECLARING class; invoke/static still use the reflected one
+    r#"class P { function f() {} } class C extends P {} class E extends Exception {}
+trait T { static function s() { return static::class; } private function p() { return 'p'; } } class U { use T; } class V extends U {}
+foreach ([['C', 'f'], ['E', 'getMessage'], ['V', 's'], ['V', 'p']] as [$c, $m]) { $r = new ReflectionMethod($c, $m); echo $r->class, ' ', $r->getDeclaringClass()->name, "\n"; }
+echo (new ReflectionMethod('V', 's'))->invoke(null), ' ', (new ReflectionMethod('V', 'p'))->invoke(new V), "\n";
+echo count(array_filter((new ReflectionClass('V'))->getMethods(), fn($m) => $m->class === 'V')), "\n";"#,
+    // isInstantiable: no interface/trait/abstract/enum, and only a public constructor; WeakReference's public ctor throws
+    r#"abstract class A {} interface I {} trait T {} enum E { case X; }
+class Pub { function __construct() {} } class Priv { private function __construct() {} } class Prot { protected function __construct() {} } class Kid extends Priv {} class N {}
+foreach (['A', 'I', 'T', 'E', 'Pub', 'Priv', 'Prot', 'Kid', 'N', 'Generator', 'stdClass', 'WeakReference'] as $c) echo $c, ' ', var_export((new ReflectionClass($c))->isInstantiable(), true), "\n";
+try { new WeakReference; } catch (Error $e) { echo $e->getMessage(), "\n"; }
+$o = new stdClass; $w = WeakReference::create($o); var_dump($w->get() === $o); unset($o); var_dump($w->get());"#,
+    // ReflectionMethod on an unknown class names the class, not the method
+    r#"set_error_handler(function ($n, $m) { echo "E$n $m\n"; return true; }); interface I {} trait T {} enum E {} class C {}
+foreach (['NoSuch\X', 'I', 'T', 'E', 'C'] as $c) { try { new ReflectionMethod($c, 'm'); } catch (Exception $e) { echo $e->getMessage(), "\n"; } }
+try { new ReflectionMethod('Zz::m'); } catch (Exception $e) { echo $e->getMessage(), "\n"; }
+try { new ReflectionMethod('Zz'); } catch (Exception $e) { echo $e->getMessage(), "\n"; } echo (new ReflectionMethod('ArrayObject::count'))->class, "\n";"#,
+    // quantified lookarounds (and groups of only lookarounds) compile like PCRE2
+    r#"foreach (['/(?!)++|a/', '/(?!b)*a/', '/(?=a)++a/', '/(?:(?!))?a/', '/(?:(?=a)(?!b))+a/', '/x(?<=x){2}a/', '/(?:x(?!))?a/'] as $rx) { var_dump(preg_match_all($rx, "aaxa", $m), $m[0]); }"#,
+    // PCRE keeps the empty match where a non-empty one ended (Rust iterators skip it)
+    r#"echo preg_replace('/a*/', '-', 'baac'), ' ', json_encode(preg_split('/a*/', 'baac')), ' ', preg_replace_callback('/a*/', fn($m) => "[$m[0]]", 'baac'), ' ', preg_replace('/\d*/', '#', 'x12y', 2), "\n";
+preg_match_all('/a*/', 'baac', $m, PREG_OFFSET_CAPTURE); echo json_encode($m), ' ', preg_match_all('/\n|(?:a*+)++/', "\r\naab"), ' ', preg_match_all('/^a*/m', "aa\nb"), "\n";"#,
+    // an undefined constant of a known class is a run-time error, so a guarded read compiles
+    r#"class K { const A = 1; } enum E: string { case A = 'a'; const C = self::A; }
+function f($x) { return defined('ArrayObject::NONE') && \ArrayObject::NONE == $x ? 'n' : (defined('K::B') ? K::B : 'ok'); }
+function h() { return K::NOPE; } echo f(1), ' ', json_encode([E::A->value, E::C->name]), "\n";
+try { h(); } catch (Error $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; }"#,
+    // Reflection reads of static properties run a pending (array) default first; parent privates are not listed
+    r#"class A { private static $s = [1 => ['x']]; protected static $t = 't'; public static $o = [A::class => 1]; } class B extends A { public static $b = [2, 3]; }
+echo json_encode((new ReflectionProperty('A', 's'))->getValue()), ' ', json_encode((new ReflectionClass('B'))->getStaticProperties()), ' ', json_encode((new ReflectionClass('B'))->getStaticPropertyValue('b')), "\n";
+$r = new ReflectionProperty('A', 's'); $r->setValue(null, [2]); echo json_encode($r->getValue()), "\n";"#,
+    // possessive counted repetition `X{n,m}+` never gives back (not `(?:X{n,m})+`)
+    r#"foreach (['/^\d{1,3}+,/', '/^(?:\d{1,3}+)?,/', '/^\d{1,3}+\d/', '/(?:ab){1,2}+b/', '/^-?(?:\d{1,3}+)?(?:(?:,\d{3})++|\d*+)(?:\.\d*+)?$/'] as $rx) { echo preg_match($rx, '-123456,789.66'), preg_match($rx, '123456,'), preg_match($rx, '1,234.5'), ' '; } echo "\n";"#,
+    // inside a running error handler, only a handler it installs itself sees nested diagnostics
+    r#"set_error_handler(function ($n, $m) {
+    echo "outer: $m\n";
+    set_error_handler(static function () {}); try { $p = @unserialize('xx'); $q = unserialize('yy'); } finally { restore_error_handler(); }
+    set_error_handler(function ($n2, $m2) { echo "inner: $m2\n"; return true; }); echo $undefinedInner; restore_error_handler();
+    if ($m === 'keep') { set_error_handler(function ($n3, $m3) { echo "kept: $m3\n"; return true; }); }
+    return true;
+});
+trigger_error('dep', E_USER_DEPRECATED); echo $undefinedOuter; trigger_error('keep', E_USER_NOTICE); trigger_error('after', E_USER_NOTICE);
+restore_error_handler(); var_dump(set_error_handler(null)); echo "end\n";"#,
+    // a global minted at run time must not take the script's hidden temp slots
+    r#"class S { public static $a = []; } $w = 'x';
+for ($i = 0; $i < 3; $i++) { switch ($w) { case 'x': S::$a[] = 'abcd'; $GLOBALS['q' . $i] = $i; break; } }
+echo count(S::$a), $w, $GLOBALS['q' . 0], $GLOBALS['q' . 2], count(S::$a), "\n";"#,
 ];
 
 fn oracle_path() -> Option<String> {

@@ -1233,7 +1233,8 @@ impl<'m> Vm<'m> {
             let top = self.frames.len() - 1;
             self.materialize_arg_places(top, &mut args, None)?;
         }
-        match self.registry.get(name) {
+        // Function names are case-insensitive (`$f = 'STRLEN'; $f(…)`).
+        match self.registry.get(name).or_else(|| self.registry.get(name.to_ascii_lowercase().as_slice())) {
             Some(Builtin::Value(f)) => {
                 let f = *f;
                 // Same __toString precompute as the compiled Op::CallBuiltin
@@ -1282,6 +1283,25 @@ impl<'m> Vm<'m> {
                 // call_user_func('proc_open', …), which RUNS and returns the
                 // resource with the pipes lost) and the call proceeds; the
                 // out-values are discarded.
+                // preg_match / preg_match_all as dynamic callables (nette's
+                // `$function(...$args)` with `&$m` in $args): a reference at
+                // &$matches receives the matches; a plain value warns like
+                // Zend's trampoline and the matches are dropped.
+                if let Some((canon, oi)) = crate::vm::host_builtin_out_param(name)
+                    .filter(|(c, _)| *c == b"preg_match" || *c == b"preg_match_all")
+                {
+                    let cell = match args.get(oi) { Some(Zval::Ref(c)) => Some(Rc::clone(c)), _ => None };
+                    if cell.is_none() && args.len() > oi {
+                        let line = self.cur_line(self.frames.len() - 1);
+                        let msg = format!("{}(): Argument #3 ($matches) must be passed by reference, value given", String::from_utf8_lossy(canon));
+                        self.raise_diagnostic(2, &msg, line)?;
+                    }
+                    let (result, out, _) = self.dispatch_host_builtin_out(canon, args, oi)?;
+                    if let Some(c) = cell { *c.borrow_mut() = out; }
+                    let top = self.frames.len() - 1;
+                    self.frames[top].stack.push(result);
+                    return Ok(());
+                }
                 if let Some((canon, refpos)) = host_builtin_out_dynamic(name) {
                     let line = self.cur_line(self.frames.len() - 1);
                     for &(i, pname) in refpos {
@@ -1456,7 +1476,12 @@ impl<'m> Vm<'m> {
                     (_, true) => continue,
                     (v, false) => v.clone(),
                 };
-                match self.coerce_or_check_hint(val, &hint, strict) {
+                let val = if matches!(val, Zval::Null) && !strict && func.file.as_ref() == b"prelude" { self.internal_null_arg(func, i, &hint).unwrap_or(val) } else { val };
+                let mark = self.diags.len(); // a coercion diag belongs to the callee's RECV line
+                let r = self.coerce_or_check_hint(val, &hint, strict);
+                // Raised now, like Zend's RECV: a later default (`new X()`) may autoload, and a flush there would blame the autoloader's file.
+                if func.file.as_ref() != b"prelude" && self.diags.len() > mark { self.mark_pending_diag_lines(mark, func.line); self.flush_diags(func.line)?; }
+                match r {
                     // The frame stays pushed on the error path so the unwind's trace
                     // capture includes this call; unwind then pops it.
                     Ok(c) if by_ref => {
@@ -1464,6 +1489,7 @@ impl<'m> Vm<'m> {
                     }
                     Ok(c) => self.frames[top].slots[i] = c,
                     Err(given) => {
+                        self.intl_zpp_reset(func);
                         return Err(self.arg_type_error(
                             func,
                             i + 1,
@@ -1499,6 +1525,7 @@ impl<'m> Vm<'m> {
                             match self.coerce_or_check_hint(val, &hint, strict) {
                                 Ok(c) => coerced.insert(k, c),
                                 Err(given) => {
+                                    self.intl_zpp_reset(func);
                                     return Err(self.arg_type_error(
                                         func,
                                         v + idx + 1,
@@ -1518,6 +1545,7 @@ impl<'m> Vm<'m> {
         // A generator function materialises a `Generator` handle instead of running:
         // pop the (checked) frame back off and hand it to `make_generator`.
         if func.is_generator {
+            if !func.attributes.is_empty() { self.deprecated_generator()?; }
             let mut frame = self.frames.pop().expect("just-pushed generator frame");
             // Honour a return cell (e.g. an `IteratorAggregate::getIterator()` that
             // is itself a generator): the handle goes to the cell, not the stack.
@@ -1645,7 +1673,7 @@ impl<'m> Vm<'m> {
     /// The callee's name as PHP renders it in a type error: `Class::method` for a
     /// method (the running callee frame's class), or the bare function name
     /// otherwise. The callee frame is the current top frame at both error sites.
-    fn qualified_callee_name(&self, f: &Func) -> String {
+    pub(super) fn qualified_callee_name(&self, f: &Func) -> String {
         let fname = String::from_utf8_lossy(&f.name);
         match self.frames.last().and_then(|fr| fr.class) {
             Some(cid) => format!(

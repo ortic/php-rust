@@ -156,13 +156,15 @@ class ReflectionClass implements Reflector {
     }
     public function getFileName() { $l = __reflect_class_loc($this->name); return $l[0]; }
     public function isInternal() { return $this->getFileName() === false; }
+    public function getExtensionName() { return $this->isInternal() ? __ext_of(1, $this->name) : false; }
+    public function getExtension() { $e = $this->getExtensionName(); return $e === false ? null : new ReflectionExtension($e); }
     public function isUserDefined() { return $this->getFileName() !== false; }
     public function getDocComment() { return __reflect_class_doc($this->name); }
     public function isReadOnly() { return __reflect_class_modifiers($this->name)['readonly'] ?? false; }
     public function getStartLine() { $l = __reflect_class_loc($this->name); return $l[0] === false ? false : $l[1]; }
     public function getEndLine() { $l = __reflect_class_loc($this->name); return $l[0] === false ? false : $l[2]; }
-    // phpr mangles anonymous classes exactly like PHP: `class@anonymous\0N`.
-    public function isAnonymous() { return strpos($this->name, 'class@anonymous') === 0; }
+    // phpr mangles anonymous classes like PHP: `<parent|interface|class>@anonymous\0…`.
+    public function isAnonymous() { return strpos($this->name, "@anonymous\0") !== false; }
     public function getName() { return $this->name; }
     // Indent every non-empty line of a stringable child (a nested Method block) by
     // $n spaces for the export format.
@@ -301,7 +303,12 @@ class ReflectionClass implements Reflector {
     public function getLazyInitializer($object) { return __lazy_get_initializer($object); }
     public function initializeLazyObject($object) { return __lazy_initialize($object); }
     public function markLazyObjectAsInitialized($object) { return __lazy_mark_initialized($object); }
-    public function isInstantiable() { return class_exists($this->name); }
+    // zend: no interface/trait/abstract class/enum; with a constructor, only a public one.
+    public function isInstantiable() {
+        if ($this->isInterface() || $this->isTrait() || $this->isAbstract() || $this->isEnum()) { return false; }
+        $ctor = $this->getConstructor();
+        return $ctor === null || $ctor->isPublic();
+    }
     public function isCloneable() {
         if ($this->isInterface() || $this->isAbstract() || $this->isEnum()) { return false; }
         if ($this->hasMethod('__clone')) {
@@ -895,6 +902,8 @@ class ReflectionFunction extends ReflectionFunctionAbstract {
     public function getEndLine() { return $this->__info['endLine'] ?? false; }
     public function isUserDefined() { return ($this->__info['file'] ?? false) !== false; }
     public function isInternal() { return ($this->__info['file'] ?? false) === false; }
+    public function getExtensionName() { return $this->isInternal() ? __ext_of(0, $this->name) : false; }
+    public function getExtension() { $e = $this->getExtensionName(); return $e === false ? null : new ReflectionExtension($e); }
     public function isClosure() { return $this->__closure !== null; }
     // Anonymous = a genuine `function () {}` literal; a first-class callable
     // or method-backed closure reports the named function (Zend checks the
@@ -970,8 +979,11 @@ class ReflectionMethod extends ReflectionFunctionAbstract {
     const IS_FINAL = 32;
     const IS_ABSTRACT = 64;
     public $name;
+    // `class` is the DECLARING class (Zend's method->common.scope); the
+    // reflected class (intern->ce) is kept in the hidden `__scope` slot.
     public $class;
     public $__info;
+    public $__scope;
     public function getName() { return $this->name; }
     // A declared method is never a closure (ReflectionFunctionAbstract).
     public function isClosure() { return false; }
@@ -1009,7 +1021,7 @@ class ReflectionMethod extends ReflectionFunctionAbstract {
     // `prototype X` for the topmost interface/abstract origin. Order matches Zend:
     // inherits|overwrites, then prototype, then ctor.
     private function __hierAnnot() {
-        $scope = $this->class;
+        $scope = $this->__scope;
         $declaring = $this->__info['declaringClass'];
         $out = '';
         if (strcasecmp($declaring, $scope) !== 0) {
@@ -1091,16 +1103,28 @@ class ReflectionMethod extends ReflectionFunctionAbstract {
         // autoload-blind and would report "does not exist" for a not-yet-loaded
         // class).
         if (is_string($objectOrClass)) { class_exists(strpos($objectOrClass, '::') !== false ? explode('::', $objectOrClass, 2)[0] : $objectOrClass); }
+        if ($method === null && func_num_args() === 1) {
+            __deprecated_from_caller('Calling ReflectionMethod::__construct() with 1 argument is deprecated, use ReflectionMethod::createFromMethodName() instead');
+            if (is_string($objectOrClass) && strpos($objectOrClass, '::') === false) {
+                throw new ReflectionException('ReflectionMethod::__construct(): Argument #1 ($objectOrMethod) must be a valid method name');
+            }
+        }
         if ($method === null && is_string($objectOrClass) && strpos($objectOrClass, '::') !== false) {
             $parts = explode('::', $objectOrClass, 2);
             $objectOrClass = $parts[0]; $method = $parts[1];
         }
-        $this->class = is_object($objectOrClass) ? get_class($objectOrClass) : $objectOrClass;
+        $this->__scope = is_object($objectOrClass) ? get_class($objectOrClass) : $objectOrClass;
         $this->name = $method;
-        $this->__info = __reflect_method_info($this->class, $method);
-        if ($this->__info === false) {
-            throw new ReflectionException(sprintf('Method %s::%s() does not exist', $this->class, $method));
+        $this->__info = __reflect_method_info($this->__scope, $method);
+        if ($this->__info === false && !is_object($objectOrClass)
+            && !class_exists($objectOrClass, false) && !interface_exists($objectOrClass, false)
+            && !trait_exists($objectOrClass, false) && !enum_exists($objectOrClass, false)) {
+            throw new ReflectionException(sprintf('Class "%s" does not exist', $objectOrClass));
         }
+        if ($this->__info === false) {
+            throw new ReflectionException(sprintf('Method %s::%s() does not exist', $this->__scope, $method));
+        }
+        $this->class = $this->__info['declaringClass'];
     }
     public function isConstructor() { return strcasecmp($this->name, '__construct') === 0; }
     // Named constructor (8.3): build from a "Class::method" string.
@@ -1115,7 +1139,7 @@ class ReflectionMethod extends ReflectionFunctionAbstract {
     public function getPrototype() {
         $proto = $this->__protoScope();
         if ($proto === null) {
-            throw new ReflectionException(sprintf('Method %s::%s does not have a prototype', $this->class, $this->name));
+            throw new ReflectionException(sprintf('Method %s::%s does not have a prototype', $this->__scope, $this->name));
         }
         return new ReflectionMethod($proto, $this->name);
     }
@@ -1123,12 +1147,14 @@ class ReflectionMethod extends ReflectionFunctionAbstract {
     // A method is deprecated when it carries the #[\Deprecated] attribute (8.4);
     // not inherited (an override without the attribute is not deprecated).
     public function isDeprecated() { return count($this->getAttributes('Deprecated')) > 0; }
-    public function getStaticVariables() { return __reflect_static_vars($this->class, $this->name); }
+    public function getStaticVariables() { return __reflect_static_vars($this->__scope, $this->name); }
     public function isGenerator() { return $this->__info['isGenerator'] ?? false; }
     public function hasTentativeReturnType() { return false; }
     public function getTentativeReturnType() { return null; }
     public function isUserDefined() { return ($this->__info['file'] ?? false) !== false; }
     public function isInternal() { return ($this->__info['file'] ?? false) === false; }
+    public function getExtensionName() { return $this->isInternal() ? __ext_of(1, $this->class) : false; }
+    public function getExtension() { $e = $this->getExtensionName(); return $e === false ? null : new ReflectionExtension($e); }
     public function isDestructor() { return strcasecmp($this->name, '__destruct') === 0; }
     public function getDeclaringClass() { return new ReflectionClass($this->__info['declaringClass']); }
     public function getFileName() { return $this->__info['file']; }
@@ -1142,21 +1168,21 @@ class ReflectionMethod extends ReflectionFunctionAbstract {
     public function isPrivate() { return $this->__info['visibility'] === 'private'; }
     public function setAccessible($accessible) {}
     public function invoke($object, ...$args) {
-        return __reflect_invoke($object, $this->class, $this->name, $args);
+        return __reflect_invoke($object, $this->__scope, $this->name, $args);
     }
     public function invokeArgs($object, $args) {
-        return __reflect_invoke($object, $this->class, $this->name, $args);
+        return __reflect_invoke($object, $this->__scope, $this->name, $args);
     }
     // A Closure bound to the method: a static method ignores $object, an instance
     // method binds it (8.0+ allows null for a static method).
     public function getClosure($object = null) {
         return $this->isStatic()
-            ? Closure::fromCallable($this->class . '::' . $this->name)
+            ? Closure::fromCallable($this->__scope . '::' . $this->name)
             : Closure::fromCallable([$object, $this->name]);
     }
     public function getAttributes($name = null, $flags = 0) {
         $hostName = ($flags & ReflectionAttribute::IS_INSTANCEOF) ? null : $name;
-        return ReflectionAttribute::__filter(__reflect_method_attributes($this->class, $this->name, $hostName), $name, $flags, 'ReflectionFunctionAbstract');
+        return ReflectionAttribute::__filter(__reflect_method_attributes($this->__scope, $this->name, $hostName), $name, $flags, 'ReflectionFunctionAbstract');
     }
 }
 class ReflectionProperty implements Reflector {
@@ -1341,6 +1367,9 @@ class ReflectionExtension implements Reflector {
     }
     public function getName() { return $this->name; }
     public function getVersion() { return phpversion($this->name); }
+    public function getFunctions() { $r = []; foreach (__ext_funcs($this->name) ?: [] as $f) { $r[$f] = new ReflectionFunction($f); } return $r; }
+    public function getClassNames() { return __ext_classes($this->name); }
+    public function getClasses() { $r = []; foreach (__ext_classes($this->name) as $c) { $r[$c] = new ReflectionClass($c); } return $r; }
     // phpr's registered extensions are all statically built in, never runtime-loaded.
     public function isPersistent() { return true; }
     public function isTemporary() { return false; }
