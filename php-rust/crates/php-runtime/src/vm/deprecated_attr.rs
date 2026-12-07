@@ -42,4 +42,18 @@ impl Vm<'_> {
         self.diag_from_caller = saved;
         r.map(|()| Zval::Null)
     }
+
+    /// A generator's `#[\Deprecated]` is reported when the call creates the
+    /// Generator (Zend checks it in the call), before its body ever runs, so it
+    /// can't be a body prologue: run the attribute's argument thunk here.
+    pub(super) fn deprecated_generator(&mut self) -> Result<(), PhpError> {
+        let top = self.frames.len() - 1;
+        let (func, module) = (self.frames[top].func, self.frames[top].module);
+        let is_dep = |a: &&crate::bytecode::CompiledAttribute| a.name.strip_prefix(b"\\").unwrap_or(&a.name).eq_ignore_ascii_case(b"Deprecated");
+        let Some(attr) = func.attributes.iter().find(is_dep) else { return Ok(()) };
+        self.frames.push(Frame::new(&attr.args_thunk, module));
+        let args = self.drive_to_return(top + 1)?;
+        let is_method = Zval::Bool(self.frames[top].class.is_some());
+        self.ho_deprecated_fn(vec![Zval::Str(PhpStr::new(func.name.to_vec())), is_method, args]).map(|_| ())
+    }
 }

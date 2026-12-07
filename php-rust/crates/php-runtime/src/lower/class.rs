@@ -2156,7 +2156,7 @@ impl<'f> Lowerer<'f> {
         self.cur_function = saved_fn;
         let is_generator = std::mem::replace(&mut self.fn_saw_yield, saved_saw_yield);
 
-        let (params, captures, body) = inner?;
+        let (params, captures, mut body) = inner?;
         let ret_hint = af
             .return_type_hint
             .as_ref()
@@ -2165,8 +2165,8 @@ impl<'f> Lowerer<'f> {
             .return_type_hint
             .as_ref()
             .and_then(|r| lower_reflect_type(self, &r.hint));
-        let fn_idx =
-            self.push_closure(cname, params, body, local_scope.slots, by_ref, ret_hint, ret_reflect_type, is_generator, Vec::new(), line);
+        let attributes = self.lower_fn_attributes(&af.attribute_lists, (!is_generator).then_some(&mut body), &cname, true, line)?;
+        let fn_idx = self.push_closure(cname, params, body, local_scope.slots, by_ref, ret_hint, ret_reflect_type, is_generator, attributes, line);
         self.closures[fn_idx].end_line = self.line_of_end(af.span());
         // An arrow function is never `static` here (see comment above), so it
         // binds `$this` like an ordinary closure (step 19-6).

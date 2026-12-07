@@ -1479,7 +1479,8 @@ impl<'m> Vm<'m> {
                 let val = if matches!(val, Zval::Null) && !strict && func.file.as_ref() == b"prelude" { self.internal_null_arg(func, i, &hint).unwrap_or(val) } else { val };
                 let mark = self.diags.len(); // a coercion diag belongs to the callee's RECV line
                 let r = self.coerce_or_check_hint(val, &hint, strict);
-                if func.file.as_ref() != b"prelude" { self.mark_pending_diag_lines(mark, func.line); }
+                // Raised now, like Zend's RECV: a later default (`new X()`) may autoload, and a flush there would blame the autoloader's file.
+                if func.file.as_ref() != b"prelude" && self.diags.len() > mark { self.mark_pending_diag_lines(mark, func.line); self.flush_diags(func.line)?; }
                 match r {
                     // The frame stays pushed on the error path so the unwind's trace
                     // capture includes this call; unwind then pops it.
@@ -1542,6 +1543,7 @@ impl<'m> Vm<'m> {
         // A generator function materialises a `Generator` handle instead of running:
         // pop the (checked) frame back off and hand it to `make_generator`.
         if func.is_generator {
+            if !func.attributes.is_empty() { self.deprecated_generator()?; }
             let mut frame = self.frames.pop().expect("just-pushed generator frame");
             // Honour a return cell (e.g. an `IteratorAggregate::getIterator()` that
             // is itself a generator): the handle goes to the cell, not the stack.

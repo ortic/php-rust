@@ -112,6 +112,12 @@ const CORPUS: &[&str] = &[
     class K { #[\Deprecated(since: "x")] public function m() { return function () { return #[\Deprecated] function () {}; }; } }
     a(); b(); e();
     $c = (new K)->m(); $c()(); function h() { (#[\Deprecated] function () {})(); } h();"#,
+    // #[\Deprecated] generators report at the call (before the body runs); arrow functions keep their attributes
+    r#"set_error_handler(function ($n, $m, $f, $l) { echo "$n $m @$l\n"; return true; });
+    #[\Deprecated(since: "2")] function g() { echo "body\n"; yield 1; }
+    #[Attribute] class A { function __construct(public $v = 0) {} }
+    $gen = g(); echo "made\n"; foreach ($gen as $v) echo $v, "\n";
+    function h() { $f = #[A(5)] #[\Deprecated("x")] fn($x) => $x * 2; echo $f(4), "\n"; foreach ((new ReflectionFunction($f))->getAttributes() as $a) echo $a->getName(), "\n"; } h();"#,
 ];
 
 fn oracle_path() -> Option<String> {
