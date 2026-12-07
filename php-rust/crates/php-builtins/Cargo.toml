@@ -26,7 +26,6 @@ crc32fast = "1.4"
 xxhash-rust = { version = "0.8", features = ["xxh32", "xxh64", "xxh3"] }
 pwhash = "1"
 argon2 = "0.5"
-unicode-normalization = "0.1"
 x509-parser = "0.18"
 aes = "0.8"
 ghash = "0.5"

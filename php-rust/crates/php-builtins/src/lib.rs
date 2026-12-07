@@ -21,7 +21,6 @@ mod encoding;
 mod env;
 mod html;
 mod html_utf8;
-mod idn;
 mod file;
 mod realpath_cache;
 mod format;
@@ -439,10 +438,6 @@ pub fn registry() -> Registry {
     add(b"nl2br", string::nl2br);
     add(b"wordwrap", string::wordwrap);
     add(b"htmlspecialchars", html::htmlspecialchars);
-    add(b"idn_to_ascii", idn::idn_to_ascii);
-    add(b"normalizer_normalize", idn::normalizer_normalize);
-    add(b"normalizer_is_normalized", idn::normalizer_is_normalized);
-    add(b"idn_to_utf8", idn::idn_to_utf8);
     add(b"htmlspecialchars_decode", html::htmlspecialchars_decode);
     add(b"htmlentities", html::htmlentities);
     add(b"html_entity_decode", html::html_entity_decode);
@@ -530,7 +525,7 @@ pub fn registry() -> Registry {
     add(b"intl_get_error_message", intl::intl_get_error_message);
     add(b"intl_error_name", intl::intl_error_name);
     add(b"intl_is_failure", intl::intl_is_failure);
-    add(b"__intl_err", intl::intl_err_set);
+    add(b"__intl_err_raw", intl::intl_err_set);
     add(b"__intl_status", intl::intl_status);
     add(b"__intl_err_get", intl::intl_err_get);
     add(b"__intl_pos", intl::intl_pos);
@@ -585,6 +580,9 @@ pub fn registry() -> Registry {
     add(b"__cal", intl::cal);
     add(b"__rb", intl::rb);
     add(b"__intl_misc", intl::intl_misc);
+    add(b"__ucnv", intl::ucnv);
+    add(b"__norm", intl::norm);
+    add(b"__idn", intl::idn);
     add(b"__datefmt_cal", intl::datefmt_cal);
     add(b"number_format", string::number_format);
     add(b"version_compare", string::version_compare);
@@ -799,9 +797,8 @@ const LOADED_EXTENSIONS: &[&[u8]] = &[
     // ext/fileinfo on the Rust detector (fileinfo.rs + prelude_fileinfo.php);
     // WP's wp_check_filetype_and_ext keys off extension_loaded('fileinfo').
     b"fileinfo",
-    // ext/intl subset: idn_to_ascii/idn_to_utf8 (idn.rs, native punycode) +
-    // normalizer_* (unicode-normalization) + prelude Normalizer class. The WP
-    // suite gates remove_accents' NFD test on `@requires extension intl`.
+    // ext/intl on the system ICU (intl.rs + prelude/intl.php). The WP suite
+    // gates remove_accents' NFD test on `@requires extension intl`.
     b"intl",
     // ext/xsl on the system libxslt (vm/xslt.rs + XSLTProcessor in the dom
     // prelude); WP_Test_XML_TestCase gates on class_exists('XSLTProcessor').

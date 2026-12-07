@@ -10,6 +10,21 @@
 // Not modelled yet: IntlCalendar (and the IntlDateFormatter methods that
 // return it), ResourceBundle.
 
+// intl_errors_set: the global error, then (for a custom message) the
+// deprecated intl.error_level diagnostic and intl.use_exceptions' IntlException.
+// Constructors run with both forced off in ext/intl and throw on their own.
+function __intl_err($code, $msg) {
+    __intl_err_raw($code, $msg);
+    if ($msg === null || $msg === '') { return; }
+    $lvl = (int)ini_get('intl.error_level');
+    if ($lvl !== 0 && !str_contains($msg, '::__construct(): ')) {
+        if ($lvl & (E_NOTICE | E_USER_NOTICE)) { __notice_from_caller($msg); }
+        elseif ($lvl & (E_DEPRECATED | E_USER_DEPRECATED)) { __deprecated_from_caller($msg); }
+        else { __warning_from_caller($msg); }
+    }
+    if (ini_get('intl.use_exceptions')) { throw new IntlException($msg); }
+}
+
 class IntlException extends Exception {}
 
 class NumberFormatter {
@@ -921,7 +936,7 @@ class IntlDateFormatter {
             : self::__create($fn, $locale, $date, $time, $datetime->getTimezone(), self::GREGORIAN, $pattern);
         if ($f === null) { return false; }
         $r = $f->__format($fn, $datetime);
-        if ($r !== false) { __intl_err($ec, $em); }
+        if ($r !== false) { __intl_err_raw($ec, $em); }
         return $r;
     }
     public function parse(string $string, &$offset = null): int|float|false {
@@ -1456,7 +1471,7 @@ class MessageFormatter {
         [$code, $msg] = __intl_err_get();
         $m = self::__create($fn, $locale, $pattern);
         if ($m === null) { __intl_err($code, $fn . '(): Creating message formatter failed'); return false; }
-        __intl_err($code, $msg);
+        __intl_err_raw($code, $msg);
         $r = $m->__doFormat($fn, $values);
         if ($r !== false) { __intl_err(0, null); }
         return $r;
@@ -1474,7 +1489,7 @@ class MessageFormatter {
         [$code, $msg] = __intl_err_get();
         $m = self::__create($fn, $locale, $pattern);
         if ($m === null) { __intl_err($code, $fn . '(): Creating message formatter failed'); return false; }
-        __intl_err($code, $msg);
+        __intl_err_raw($code, $msg);
         $r = __msgfmt(3, $m->__h, $message);
         if ($r === false) { return $m->__fail($fn, 'Parsing failed'); }
         __intl_err(0, null);
@@ -2598,3 +2613,360 @@ class IntlDatePatternGenerator {
 }
 function locale_add_likely_subtags(string $locale): string|false { return Locale::__likely('locale_add_likely_subtags', $locale, true); }
 function locale_minimize_subtags(string $locale): string|false { return Locale::__likely('locale_minimize_subtags', $locale, false); }
+
+class UConverter {
+    const REASON_UNASSIGNED = 0; const REASON_ILLEGAL = 1; const REASON_IRREGULAR = 2; const REASON_RESET = 3;
+    const REASON_CLOSE = 4; const REASON_CLONE = 5; const UNSUPPORTED_CONVERTER = -1; const SBCS = 0; const DBCS = 1;
+    const MBCS = 2; const LATIN_1 = 3; const UTF8 = 4; const UTF16_BigEndian = 5; const UTF16_LittleEndian = 6;
+    const UTF32_BigEndian = 7; const UTF32_LittleEndian = 8; const EBCDIC_STATEFUL = 9; const ISO_2022 = 10;
+    const LMBCS_1 = 11; const LMBCS_2 = 12; const LMBCS_3 = 13; const LMBCS_4 = 14; const LMBCS_5 = 15; const LMBCS_6 = 16;
+    const LMBCS_8 = 17; const LMBCS_11 = 18; const LMBCS_16 = 19; const LMBCS_17 = 20; const LMBCS_18 = 21; const LMBCS_19 = 22;
+    const LMBCS_LAST = 22; const HZ = 23; const SCSU = 24; const ISCII = 25; const US_ASCII = 26; const UTF7 = 27;
+    const BOCU1 = 28; const UTF16 = 29; const UTF32 = 30; const CESU8 = 31; const IMAP_MAILBOX = 32;
+
+    private $__src = 0;
+    private $__dst = 0;
+    private $__ec = 0;
+    private $__em = '';
+    // An exception a callback threw: later callbacks are skipped, it is
+    // rethrown when the conversion returns (zend_call_known_fcc semantics).
+    private $__x = null;
+
+    public function __construct(?string $destination_encoding = null, ?string $source_encoding = null) {
+        __intl_err(0, '');
+        $n = func_num_args();
+        // Omitted means "utf-8"; an explicit null opens ICU's default converter.
+        $src = $n >= 2 ? $source_encoding : 'utf-8';
+        $dst = $n >= 1 ? $destination_encoding : 'utf-8';
+        // ext/intl forces intl.use_exceptions on (and error_level off) here.
+        $amb = null;
+        if ($this->__setEnc('UConverter::__construct', false, $src, $amb)) {
+            $this->__setEnc('UConverter::__construct', true, $dst, $amb);
+        }
+        if ($amb !== null) { throw new IntlException($amb); }
+    }
+    public function __destruct() {
+        foreach ([$this->__src, $this->__dst] as $h) {
+            if ($h !== 0) { $this->__events(4); __intl_free($h); }
+        }
+    }
+    public function __clone() {
+        $this->__ec = 0; $this->__em = '';
+        foreach (['__src', '__dst'] as $p) {
+            if ($this->$p === 0) { continue; }
+            $h = __intl_clone($this->$p);
+            if ($h === 0) { throw new Error('Failed to clone UConverter'); }
+            $this->$p = $h;
+            $this->__events(5);
+        }
+    }
+    public function __sub() { return get_class($this) !== 'UConverter'; }
+    public function __reset() { $this->__ec = 0; $this->__em = ''; __intl_err(0, ''); }
+    // php_converter_throw_failure: object + global error (prefixed).
+    public function __fail($fn, $code, $msg) {
+        $this->__ec = $code;
+        $this->__em = $fn . '(): ' . $msg;
+        __intl_err($code, $this->__em);
+        return false;
+    }
+    public static function __ufail($code) { return 'returned error ' . $code . ': ' . intl_error_name($code); }
+    // php_converter_set_encoding on the object ($amb collects the constructor's
+    // pending exception: there every intl error throws).
+    public function __setEnc($fn, $dest, $enc, &$amb = false) {
+        $ctor = $amb !== false;
+        $r = __ucnv(0, 0, $enc, $this->__sub());
+        if ($r === false) {
+            $st = __intl_status();
+            if ($ctor) {
+                $this->__ec = $st; $this->__em = $fn . '(): ' . self::__ufail($st);
+                __intl_err_raw($st, $this->__em);
+                $amb ??= $fn . '(): ' . self::__ufail($st);
+                return false;
+            }
+            return $this->__fail($fn, $st, self::__ufail($st));
+        }
+        [$h, $st] = $r;
+        if ($st === -122) {
+            $m = $fn . '(): Ambiguous encoding specified, using ' . __ucnv(1, $h);
+            if ($ctor) { __intl_err_raw($st, $m); $amb ??= $m; } else { __intl_err($st, $m); }
+        }
+        $old = $dest ? $this->__dst : $this->__src;
+        if ($dest) { $this->__dst = $h; } else { $this->__src = $h; }
+        if ($old !== 0) { $this->__events(4); __intl_free($old); }
+        return true;
+    }
+    public static function __openStatic($fn, $enc) {
+        $r = __ucnv(0, 0, $enc, false);
+        if ($r === false) {
+            $st = __intl_status();
+            __intl_err($st, $fn . '(): Error setting encoding: ' . $st . ' - ' . intl_error_name($st));
+            return 0;
+        }
+        if ($r[1] === -122) { __intl_err(-122, $fn . '(): Ambiguous encoding specified, using ' . __ucnv(1, $r[0])); }
+        return $r[0];
+    }
+
+    // ---- subclass callbacks (ICU stops at each error, the prelude calls back) ----
+    // A reset/close/clone event on one converter: toU then fromU callback.
+    public function __events($reason) {
+        if (!$this->__sub()) { return; }
+        $this->__cb(true, $reason, '', '', 0, 'UConverter::convert');
+        $this->__cb(false, $reason, [], 0, 0, 'UConverter::convert');
+    }
+    public function __call_cb($to, $reason, $a, $b, &$e) {
+        return $to ? $this->toUCallback($reason, $a, $b, $e) : $this->fromUCallback($reason, $a, $b, $e);
+    }
+    // One callback: [error after it, items to append].
+    public function __cb($to, $reason, $a, $b, $err, $fn) {
+        if ($this->__x !== null) { return [$err, []]; }
+        $e = $err;
+        try {
+            $r = $this->__call_cb($to, $reason, $a, $b, $e);
+        } catch (Throwable $t) {
+            $this->__x = $t;
+            return [is_int($e) ? $e : $err, []];
+        }
+        $items = [];
+        $this->__flat($to, $r, $reason > 2, $items, $fn);
+        return [is_int($e) ? $e : $err, $items];
+    }
+    // php_converter_append_{to,from}Unicode_target; outside a conversion
+    // (reset/close/clone) the target has no room.
+    public function __flat($to, $v, $full, &$items, $fn) {
+        if ($v === null) { return; }
+        if (is_int($v)) {
+            if ($to && ($v < 0 || $v > 0x10FFFF)) {
+                $this->__fail($fn, U_ILLEGAL_ARGUMENT_ERROR, sprintf('Invalid codepoint U+%04x', $v));
+                return;
+            }
+            $need = ($to && $v > 0xFFFF) ? 2 : 1;
+        } elseif (is_string($v)) {
+            if ($v === '') { return; }
+            $need = $to ? 1 : strlen($v);
+        } elseif (is_array($v)) {
+            foreach ($v as $x) { $this->__flat($to, $x, $full, $items, $fn); }
+            return;
+        } else {
+            $this->__fail($fn, U_ILLEGAL_ARGUMENT_ERROR, ($to ? 'toUCallback' : 'fromUCallback') . '() specified illegal type for substitution character');
+            return;
+        }
+        if ($full) {
+            $this->__fail($fn, U_BUFFER_OVERFLOW_ERROR, 'Buffer overrun ' . $need . ' bytes needed, 0 available');
+            return;
+        }
+        $items[] = $v;
+    }
+    // One ucnv_toUChars / ucnv_fromUChars run: [session, error].
+    public function __pass($to, $cnv, $input, $fn) {
+        $sid = __ucnv(10, $cnv, $to ? 0 : 1, $input);
+        $this->__cb($to, 3, $to ? '' : [], $to ? '' : 0, 0, $fn);
+        while (true) {
+            $st = __ucnv(11, $sid);
+            if ($st === false) { $e = __intl_status(); __ucnv(13, $sid); return [0, $e]; }
+            if ($st[0] === 0) { return [$sid, 0]; }
+            [, $reason, $err, $bytes, $cps, $cp, $rest] = $st;
+            [$err, $items] = $to ? $this->__cb(true, $reason, $rest, $bytes, $err, $fn)
+                                 : $this->__cb(false, $reason, $cps, $cp, $err, $fn);
+            if ($items !== []) { __ucnv(12, $sid, $items); }
+            if ($err > 0) { __ucnv(13, $sid); return [0, $err]; }
+        }
+    }
+    // php_converter_do_convert (preflight + real pass in each direction).
+    public function __do($d, $s, $str, $fn) {
+        if ($s === 0 || $d === 0) { return $this->__fail($fn, 27, 'Internal converters not initialized'); }
+        if (!$this->__sub()) {
+            $r = __ucnv(5, $d, $s, $str);
+            if ($r === false) { $st = __intl_status(); return $this->__fail($fn, $st, self::__ufail($st)); }
+            return $r;
+        }
+        $r = false; $t = 0; $f = 0;
+        [$p, $err] = $this->__pass(true, $s, $str, $fn);
+        if ($p !== 0) { __ucnv(13, $p); }
+        if ($err <= 0) { [$t, $err] = $this->__pass(true, $s, $str, $fn); }
+        if ($err <= 0) { [$p, $err] = $this->__pass(false, $d, $t, $fn); if ($p !== 0) { __ucnv(13, $p); } }
+        if ($err <= 0) { [$f, $err] = $this->__pass(false, $d, $t, $fn); }
+        if ($f !== 0) { $r = __ucnv(14, $f); __ucnv(13, $f); }
+        if ($t !== 0) { __ucnv(13, $t); }
+        if ($err > 0) { $r = $this->__fail($fn, $err, self::__ufail($err)); }
+        if ($this->__x !== null) { $x = $this->__x; $this->__x = null; throw $x; }
+        return $r;
+    }
+    // php_converter_default_callback.
+    public function __default($reason, &$error) {
+        if ($reason > 2) { return null; }
+        if ($this->__src === 0) {
+            $this->__fail('UConverter::convert', 27, 'Source Converter has not been initialized yet');
+            $error = 27;
+            return "\x1a";
+        }
+        $r = __ucnv(3, $this->__src);
+        if ($r === false) {
+            $st = __intl_status();
+            $this->__fail('UConverter::convert', $st, self::__ufail($st));
+            $error = $st;
+            return "\x1a";
+        }
+        $error = 0;
+        return $r;
+    }
+
+    public function toUCallback(int $reason, string $source, string $codeUnits, &$error) { return $this->__default($reason, $error); }
+    public function fromUCallback(int $reason, array $source, int $codePoint, &$error) { return $this->__default($reason, $error); }
+    public function convert(string $str, bool $reverse = false) {
+        $this->__reset();
+        return $reverse ? $this->__do($this->__src, $this->__dst, $str, 'UConverter::convert')
+                        : $this->__do($this->__dst, $this->__src, $str, 'UConverter::convert');
+    }
+    public static function transcode(string $str, string $toEncoding, string $fromEncoding, ?array $options = null) {
+        __intl_err(0, '');
+        $fn = 'UConverter::transcode';
+        $s = self::__openStatic($fn, $fromEncoding);
+        $d = $s === 0 ? 0 : self::__openStatic($fn, $toEncoding);
+        $ret = false;
+        if ($d !== 0) {
+            $err = 0;
+            foreach (['from_subst' => $s, 'to_subst' => $d] as $k => $h) {
+                if ($err <= 0 && $options !== null && isset($options[$k]) && is_string($options[$k])) {
+                    $v = $options[$k];
+                    $err = __ucnv(4, $h, substr($v, 0, strlen($v) & 0x7F)) === false ? __intl_status() : 0;
+                }
+            }
+            if ($err <= 0) {
+                $ret = __ucnv(5, $d, $s, $str);
+                if ($ret === false) { $err = __intl_status(); }
+            }
+            if ($err > 0) { __intl_err($err, $fn . '(): ' . self::__ufail($err)); $ret = false; }
+        }
+        if ($s !== 0) { __intl_free($s); }
+        if ($d !== 0) { __intl_free($d); }
+        return $ret;
+    }
+    public function getSourceEncoding() { return $this->__name('UConverter::getSourceEncoding', $this->__src); }
+    public function getDestinationEncoding() { return $this->__name('UConverter::getDestinationEncoding', $this->__dst); }
+    public function __name($fn, $h) {
+        $this->__reset();
+        if ($h === 0) { return null; }
+        $r = __ucnv(1, $h);
+        if ($r === false) { $st = __intl_status(); return $this->__fail($fn, $st, self::__ufail($st)); }
+        return $r;
+    }
+    public function setSourceEncoding(string $encoding) { $this->__reset(); return $this->__setEnc('UConverter::setSourceEncoding', false, $encoding); }
+    public function setDestinationEncoding(string $encoding) { $this->__reset(); return $this->__setEnc('UConverter::setDestinationEncoding', true, $encoding); }
+    public function getSourceType() { $this->__reset(); return $this->__src === 0 ? null : __ucnv(2, $this->__src); }
+    public function getDestinationType() { $this->__reset(); return $this->__dst === 0 ? null : __ucnv(2, $this->__dst); }
+    public function getSubstChars() {
+        $this->__reset();
+        if ($this->__src === 0) { return null; }
+        $r = __ucnv(3, $this->__src);
+        if ($r === false) { $st = __intl_status(); return $this->__fail('UConverter::getSubstChars', $st, self::__ufail($st)); }
+        return $r;
+    }
+    public function setSubstChars(string $chars) {
+        $this->__reset();
+        $fn = 'UConverter::setSubstChars';
+        $ok = true;
+        foreach ([[$this->__src, 'Source'], [$this->__dst, 'Destination']] as [$h, $what]) {
+            if ($h === 0) { $this->__fail($fn, 27, $what . ' Converter has not been initialized yet'); $ok = false; continue; }
+            if (__ucnv(4, $h, $chars) === false) { $st = __intl_status(); $this->__fail($fn, $st, self::__ufail($st)); $ok = false; }
+        }
+        return $ok;
+    }
+    public static function reasonText(int $reason) {
+        __intl_err(0, '');
+        $n = ['REASON_UNASSIGNED', 'REASON_ILLEGAL', 'REASON_IRREGULAR', 'REASON_RESET', 'REASON_CLOSE', 'REASON_CLONE'];
+        if ($reason < 0 || $reason > 5) {
+            throw new ValueError('UConverter::reasonText(): Argument #1 ($reason) must be a UConverter::REASON_* constant');
+        }
+        return $n[$reason];
+    }
+    public static function getAvailable() { __intl_err(0, ''); return __ucnv(6, 0); }
+    public static function getAliases(string $name) {
+        __intl_err(0, '');
+        $r = __ucnv(7, 0, $name);
+        if ($r === false) { $st = __intl_status(); __intl_err($st, 'UConverter::getAliases(): ' . self::__ufail($st)); }
+        return $r;
+    }
+    public static function getStandards() {
+        __intl_err(0, '');
+        $r = __ucnv(8, 0);
+        if ($r === false) { $st = __intl_status(); __intl_err($st, 'UConverter::getStandards(): ' . self::__ufail($st)); return null; }
+        return $r;
+    }
+    public function getErrorCode() { return $this->__ec; }
+    public function getErrorMessage() {
+        return $this->__em === '' ? intl_error_name($this->__ec) : $this->__em . ': ' . intl_error_name($this->__ec);
+    }
+}
+
+class Normalizer {
+    const FORM_D = 4; const NFD = 4; const FORM_KD = 8; const NFKD = 8; const FORM_C = 16; const NFC = 16;
+    const FORM_KC = 32; const NFKC = 32; const FORM_KC_CF = 48; const NFKC_CF = 48;
+    public static function normalize(string $string, int $form = Normalizer::FORM_C): string|false {
+        return self::__normalize('Normalizer::normalize', $string, $form);
+    }
+    public static function __form($fn, $form) {
+        if ($form !== 4 && $form !== 8 && $form !== 16 && $form !== 32 && $form !== 48) {
+            throw new ValueError($fn . '(): Argument #2 ($form) must be a a valid normalization form');
+        }
+    }
+    public static function __normalize($fn, $string, $form) {
+        __intl_err(0, '');
+        self::__form($fn, $form);
+        $r = __norm(0, $string, $form);
+        if ($r === false) {
+            $st = __intl_status();
+            __intl_err($st, $fn . '(): ' . ($st === U_INVALID_CHAR_FOUND ? 'Error converting input string to UTF-16' : 'Error normalizing string'));
+        }
+        return $r;
+    }
+    public static function isNormalized(string $string, int $form = Normalizer::FORM_C): bool {
+        return self::__isNormalized('Normalizer::isNormalized', $string, $form);
+    }
+    public static function __isNormalized($fn, $string, $form) {
+        __intl_err(0, '');
+        self::__form($fn, $form);
+        $r = __norm(1, $string, $form);
+        if ($r === false) {
+            $st = __intl_status();
+            __intl_err($st, $fn . '(): ' . ($st === U_INVALID_CHAR_FOUND ? 'Error converting string to UTF-16.' : 'Error testing if string is the given normalization form.'));
+        }
+        return $r;
+    }
+    public static function getRawDecomposition(string $string, int $form = Normalizer::FORM_C): ?string {
+        return self::__raw('Normalizer::getRawDecomposition', $string, $form);
+    }
+    public static function __raw($fn, $string, $form) {
+        __intl_err(0, '');
+        $r = __norm(2, $string, $form);
+        if ($r[0] === 2) { return $r[1]; }
+        __intl_err(U_ILLEGAL_ARGUMENT_ERROR, $fn . '(): ' . ($r[0] === 0
+            ? 'Input string must be exactly one UTF-8 encoded code point long.' : 'Code point out of range'));
+        return null;
+    }
+}
+
+function normalizer_normalize(string $string, int $form = Normalizer::FORM_C): string|false { return Normalizer::__normalize('normalizer_normalize', $string, $form); }
+function normalizer_is_normalized(string $string, int $form = Normalizer::FORM_C): bool { return Normalizer::__isNormalized('normalizer_is_normalized', $string, $form); }
+function normalizer_get_raw_decomposition(string $string, int $form = Normalizer::FORM_C): ?string { return Normalizer::__raw('normalizer_get_raw_decomposition', $string, $form); }
+
+// php_intl_idn_handoff / php_intl_idn_to_46 (UTS #46 on ICU's uidna).
+function __idn_handoff($fn, $domain, $flags, $variant, &$info, $ascii) {
+    __intl_err(0, '');
+    if ($variant !== INTL_IDNA_VARIANT_UTS46) {
+        throw new ValueError($fn . '(): Argument #2 ($flags) must be INTL_IDNA_VARIANT_UTS46');
+    }
+    if ($domain === '') { throw new ValueError($fn . '(): Argument #1 ($domain) must not be empty'); }
+    $r = __idn($domain, $flags, $ascii);
+    if ($r === null) { return false; }
+    if ($r === false) { __intl_err(__intl_status(), $fn . '(): failed to convert name'); return false; }
+    if (func_num_args() > 4) {
+        $info = ['result' => $r[0], 'isTransitionalDifferent' => $r[1], 'errors' => $r[2]];
+    }
+    return $r[2] === 0 ? $r[0] : false;
+}
+function idn_to_ascii(string $domain, int $flags = IDNA_DEFAULT, int $variant = INTL_IDNA_VARIANT_UTS46, &$idna_info = null): string|false {
+    return __idn_handoff('idn_to_ascii', $domain, $flags, $variant, $idna_info, true);
+}
+function idn_to_utf8(string $domain, int $flags = IDNA_DEFAULT, int $variant = INTL_IDNA_VARIANT_UTS46, &$idna_info = null): string|false {
+    return __idn_handoff('idn_to_utf8', $domain, $flags, $variant, $idna_info, false);
+}

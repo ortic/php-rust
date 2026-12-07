@@ -15,7 +15,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use php_runtime::Ctx;
-use php_types::icuio::{self, Brk, BrkSpec, Cal, Coll, ListFmt, PatGen, Res, ResVal, DateFmt, MsgArg, MsgFmt, Spoof, LocPart, NumArg, NumFmt, Trans, UErrorCode};
+use php_types::icuio::{self, Brk, BrkSpec, Cal, Coll, ListFmt, PatGen, Res, ResVal, Ucnv, DateFmt, MsgArg, MsgFmt, Spoof, LocPart, NumArg, NumFmt, Trans, UErrorCode};
 use php_types::{convert, PhpArray, PhpError, PhpStr, Zval};
 
 enum Native {
@@ -29,6 +29,7 @@ enum Native {
     Res(Res),
     List(ListFmt),
     Dtpg(PatGen),
+    Cnv(Ucnv),
 }
 
 thread_local! {
@@ -93,7 +94,8 @@ fn u16_arg(args: &[Zval], ctx: &mut Ctx, i: usize) -> Result<Vec<u16>, UErrorCod
 
 // ------------------------------ errors ------------------------------
 
-/// `__intl_err(int $code, string $msg)`: set the global error ("" = none).
+/// `__intl_err_raw(int $code, string $msg)`: set the global error ("" = none);
+/// the prelude's `__intl_err` adds intl.error_level / intl.use_exceptions.
 /// A null message sets only the code (intl_error_set_code: IntlChar keeps
 /// the previous text).
 pub fn intl_err_set(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
@@ -229,6 +231,7 @@ pub fn intl_clone(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
         Some(Native::Msg(d)) => d.try_clone().map(Native::Msg),
         Some(Native::Cal(d)) => d.try_clone().map(Native::Cal),
         Some(Native::Dtpg(d)) => d.try_clone().map(Native::Dtpg),
+        Some(Native::Cnv(d)) => d.try_clone().map(Native::Cnv),
         // Collator is uncloneable in PHP (the prelude never asks).
         _ => Err(icuio::U_ILLEGAL_ARGUMENT_ERROR),
     });
@@ -1282,4 +1285,226 @@ pub fn intl_misc(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
         }),
     };
     Ok(ok_or_false(r))
+}
+
+// -------------------------------- UConverter --------------------------------
+
+/// A stepwise conversion (a UConverter subclass's callbacks run in the
+/// prelude between steps).
+struct CnvSess {
+    cnv: i64,
+    to: bool,
+    src_b: Vec<u8>,
+    src_u: Vec<u16>,
+    pos: usize,
+    out_u: Vec<u16>,
+    out_b: Vec<u8>,
+}
+
+thread_local! {
+    static CNV_SESS: RefCell<HashMap<i64, CnvSess>> = RefCell::new(HashMap::new());
+}
+
+fn with_cnv<R>(h: i64, f: impl FnOnce(&mut Ucnv) -> Result<R, UErrorCode>) -> Result<R, UErrorCode> {
+    TABLE.with(|t| match t.borrow_mut().get_mut(&h) {
+        Some(Native::Cnv(c)) => f(c),
+        _ => Err(icuio::U_ILLEGAL_ARGUMENT_ERROR),
+    })
+}
+fn names(v: Vec<Vec<u8>>) -> Zval {
+    list(v.into_iter().map(str_z).collect())
+}
+/// U8_NEXT as ext/intl's toUnicode append uses it: each character becomes
+/// ONE UChar (supplementary ones truncated, ill-formed ones U_SENTINEL → 0xFFFF).
+fn u8_next_units(b: &[u8], out: &mut Vec<u16>) {
+    let mut i = 0;
+    while i < b.len() {
+        match std::str::from_utf8(&b[i..]) {
+            Ok(rest) => {
+                out.extend(rest.chars().map(|c| c as u32 as u16));
+                return;
+            }
+            Err(e) => {
+                let ok = e.valid_up_to();
+                // SAFETY-free: the prefix was just validated.
+                out.extend(std::str::from_utf8(&b[i..i + ok]).unwrap_or("").chars().map(|c| c as u32 as u16));
+                i += ok;
+                out.push(0xFFFF);
+                i += e.error_len().unwrap_or(b.len() - i).max(1);
+            }
+        }
+    }
+}
+/// `__ucnv($op, $h, $a, $b)`: 0 open($a name|null, $b record callbacks) →
+/// [handle, status]; 1 name; 2 type; 3 subst chars; 4 set subst chars($a);
+/// 5 convert(dest $h, src $a, input $b) with ICU's default callbacks; 6
+/// available; 7 aliases($a); 8 standards; 10 begin a session on converter
+/// $h ($a 0 toU over string $b | 1 fromU over session $b's output) → id; 11
+/// step → [0] done | [1, reason, err, bytes, code points, cp, rest]; 12
+/// append($a list of int|string); 13 free; 14 output bytes. ICU failures:
+/// false with the status in `__intl_status()`.
+pub fn ucnv(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let op = arg_long(args, ctx, 0);
+    let h = arg_long(args, ctx, 1);
+    let r: Result<Zval, UErrorCode> = match op {
+        0 => {
+            let name = opt_bytes(args, ctx, 2);
+            let rec = args.get(3).is_some_and(convert::is_true_silent);
+            Ucnv::open(name.as_deref(), rec).map(|(c, st)| list(vec![Zval::Long(insert(Native::Cnv(c))), Zval::Long(st as i64)]))
+        }
+        1 => with_cnv(h, |c| c.name()).map(str_z),
+        2 => with_cnv(h, |c| Ok(Zval::Long(c.kind() as i64))),
+        3 => with_cnv(h, |c| c.subst()).map(str_z),
+        4 => {
+            let chars = arg_bytes(args, ctx, 2);
+            with_cnv(h, |c| c.set_subst(&chars)).map(|_| Zval::Bool(true))
+        }
+        5 => {
+            let (src, input) = (arg_long(args, ctx, 2), arg_bytes(args, ctx, 3));
+            TABLE.with(|t| {
+                let mut t = t.borrow_mut();
+                // Both converters are borrowed at once: take the source out.
+                let Some(Native::Cnv(mut s)) = t.remove(&src) else { return Err(icuio::U_ILLEGAL_ARGUMENT_ERROR) };
+                let r = match t.get_mut(&h) {
+                    Some(Native::Cnv(d)) => icuio::ucnv_convert(d, &mut s, &input),
+                    _ if h == src => {
+                        let mut d = s.try_clone()?;
+                        icuio::ucnv_convert(&mut d, &mut s, &input)
+                    }
+                    _ => Err(icuio::U_ILLEGAL_ARGUMENT_ERROR),
+                };
+                t.insert(src, Native::Cnv(s));
+                r.map(str_z)
+            })
+        }
+        6 => Ok(names(icuio::ucnv_available())),
+        7 => icuio::ucnv_aliases(&arg_bytes(args, ctx, 2)).map(names),
+        8 => icuio::ucnv_standards().map(names),
+        10 => {
+            let to = arg_long(args, ctx, 2) == 0;
+            let (src_b, src_u) = if to {
+                (arg_bytes(args, ctx, 3), Vec::new())
+            } else {
+                let from = arg_long(args, ctx, 3);
+                (Vec::new(), CNV_SESS.with(|s| s.borrow().get(&from).map(|x| x.out_u.clone()).unwrap_or_default()))
+            };
+            with_cnv(h, |c| {
+                c.reset(to);
+                Ok(())
+            })
+            .map(|_| {
+                let id = NEXT.with(|n| {
+                    let v = n.get();
+                    n.set(v + 1);
+                    v
+                });
+                CNV_SESS.with(|s| {
+                    s.borrow_mut().insert(id, CnvSess { cnv: h, to, src_b, src_u, pos: 0, out_u: Vec::new(), out_b: Vec::new() })
+                });
+                Zval::Long(id)
+            })
+        }
+        11 => CNV_SESS.with(|s| {
+            let mut s = s.borrow_mut();
+            let Some(x) = s.get_mut(&h) else { return Err(icuio::U_ILLEGAL_ARGUMENT_ERROR) };
+            let stop = with_cnv(x.cnv, |c| {
+                if x.to { c.to_step(&x.src_b, &mut x.pos, &mut x.out_u) } else { c.from_step(&x.src_u, &mut x.pos, &mut x.out_b) }
+            })?;
+            Ok(match stop {
+                None => list(vec![Zval::Long(0)]),
+                Some(st) => {
+                    let cps: Vec<Zval> = char::decode_utf16(st.units.iter().copied())
+                        .map(|c| Zval::Long(c.map(|c| c as i64).unwrap_or_else(|e| e.unpaired_surrogate() as i64)))
+                        .collect();
+                    let rest = if x.to { x.src_b[x.pos.min(x.src_b.len())..].to_vec() } else { Vec::new() };
+                    list(vec![
+                        Zval::Long(1),
+                        Zval::Long(st.reason as i64),
+                        Zval::Long(st.err as i64),
+                        str_z(st.bytes),
+                        list(cps),
+                        Zval::Long(st.cp as i64),
+                        str_z(rest),
+                    ])
+                }
+            })
+        }),
+        12 => {
+            let items = match args.get(2).map(|v| v.deref_clone()) {
+                Some(Zval::Array(a)) => a.iter().map(|(_, v)| v.deref_clone()).collect::<Vec<_>>(),
+                _ => Vec::new(),
+            };
+            CNV_SESS.with(|s| {
+                let mut s = s.borrow_mut();
+                let Some(x) = s.get_mut(&h) else { return Err(icuio::U_ILLEGAL_ARGUMENT_ERROR) };
+                for v in items {
+                    match (v, x.to) {
+                        (Zval::Long(c), true) if c > 0xFFFF => {
+                            x.out_u.push((((c - 0x10000) >> 10) | 0xD800) as u16);
+                            x.out_u.push((((c - 0x10000) & 0x3FF) | 0xDC00) as u16);
+                        }
+                        (Zval::Long(c), true) => x.out_u.push(c as u16),
+                        (Zval::Long(c), false) => x.out_b.push(c as u8),
+                        (Zval::Str(b), true) => u8_next_units(b.as_bytes(), &mut x.out_u),
+                        (Zval::Str(b), false) => x.out_b.extend_from_slice(b.as_bytes()),
+                        _ => {}
+                    }
+                }
+                Ok(Zval::Bool(true))
+            })
+        }
+        13 => {
+            CNV_SESS.with(|s| s.borrow_mut().remove(&h));
+            Ok(Zval::Null)
+        }
+        _ => CNV_SESS.with(|s| s.borrow().get(&h).map(|x| str_z(x.out_b.clone())).ok_or(icuio::U_ILLEGAL_ARGUMENT_ERROR)),
+    };
+    Ok(ok_or_false(r))
+}
+
+// ------------------------------ Normalizer / IDNA ------------------------------
+
+/// `__norm($op, $s, $form)`: 0 normalize → string | false; 1 isNormalized →
+/// bool | false; 2 raw decomposition of the single code point in $s → [0]
+/// not exactly one code point | [1] out of range | [2, string|null].
+/// Failures: false with the status in `__intl_status()`.
+pub fn norm(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let op = arg_long(args, ctx, 0);
+    let text = arg_bytes(args, ctx, 1);
+    let form = arg_long(args, ctx, 2);
+    let r = match op {
+        0 => icuio::norm_normalize(&text, form).map(str_z),
+        1 => icuio::norm_is_normalized(&text, form).map(Zval::Bool),
+        _ => {
+            // U8_NEXT over the whole input: one (possibly ill-formed) unit?
+            let (len, cp) = match std::str::from_utf8(&text) {
+                _ if text.is_empty() => (1, None),
+                Ok(s) => s.chars().next().map(|c| (c.len_utf8(), Some(c as i32))).unwrap_or((1, None)),
+                Err(e) if e.valid_up_to() > 0 => {
+                    let c = std::str::from_utf8(&text[..e.valid_up_to()]).unwrap_or("").chars().next();
+                    (c.map_or(1, char::len_utf8), c.map(|c| c as i32))
+                }
+                Err(e) => (e.error_len().unwrap_or(text.len()), None),
+            };
+            Ok(if len != text.len() || text.is_empty() {
+                list(vec![Zval::Long(0)])
+            } else if let Some(cp) = cp {
+                list(vec![Zval::Long(2), icuio::norm_raw_decomposition(cp, form).map(str_z).unwrap_or(Zval::Null)])
+            } else {
+                list(vec![Zval::Long(1)])
+            })
+        }
+    };
+    Ok(ok_or_false(r))
+}
+/// `__idn($domain, $options, $to_ascii)` → [result, isTransitionalDifferent,
+/// errors] | null (result too long) | false (status in `__intl_status()`).
+pub fn idn(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let d = arg_bytes(args, ctx, 0);
+    let o = arg_long(args, ctx, 1) as u32;
+    let ascii = args.get(2).is_some_and(convert::is_true_silent);
+    Ok(ok_or_false(icuio::idna(&d, o, ascii).map(|r| match r {
+        None => Zval::Null,
+        Some(r) => list(vec![str_z(r.result), Zval::Bool(r.transitional_different), Zval::Long(r.errors as i64)]),
+    })))
 }

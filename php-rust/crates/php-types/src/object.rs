@@ -530,12 +530,22 @@ pub fn is_opaque_handle_class(name: &[u8]) -> bool {
         || name.eq_ignore_ascii_case(b"resourcebundle")
         || name.eq_ignore_ascii_case(b"intllistformatter")
         || name.eq_ignore_ascii_case(b"intldatepatterngenerator")
+        || name.eq_ignore_ascii_case(b"uconverter")
         || name.eq_ignore_ascii_case(b"intliterator")
         || name.eq_ignore_ascii_case(b"intlpartsiterator")
 }
 
 /// Classes `serialize()` refuses: the opaque handle classes plus ext/intl's
 /// Transliterator (its public `$id` is not the whole native state).
+/// The opaque handle class that declared the mangled private property `key`
+/// (`\0Class\0name`), if any: a user subclass of an intl/gd class keeps its
+/// own properties visible while the base's native state stays hidden.
+pub fn hidden_prop_owner(key: &[u8]) -> Option<&[u8]> {
+    let rest = key.strip_prefix(b"\0")?;
+    let cls = &rest[..rest.iter().position(|&b| b == 0)?];
+    is_opaque_handle_class(cls).then_some(cls)
+}
+
 pub fn is_unserializable_handle_class(name: &[u8]) -> bool {
     is_opaque_handle_class(name) || name.eq_ignore_ascii_case(b"transliterator")
 }
@@ -552,6 +562,7 @@ pub fn is_cloneable_handle_class(name: &[u8]) -> bool {
         || name.eq_ignore_ascii_case(b"intlcodepointbreakiterator")
         || name.eq_ignore_ascii_case(b"intltimezone")
         || name.eq_ignore_ascii_case(b"intldatepatterngenerator")
+        || name.eq_ignore_ascii_case(b"uconverter")
         || name.eq_ignore_ascii_case(b"intlcalendar")
         || name.eq_ignore_ascii_case(b"intlgregoriancalendar")
 }

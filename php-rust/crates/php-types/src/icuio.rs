@@ -88,6 +88,39 @@ icu_extern! {
     fn uloc_isRightToLeft(loc: *const c_char) -> bool;
     fn uloc_acceptLanguageFromHTTP(out: *mut c_char, cap: i32, res: *mut i32, http: *const c_char, avail: *mut c_void, st: *mut UErrorCode) -> i32;
     fn ures_openAvailableLocales(pkg: *const c_char, st: *mut UErrorCode) -> *mut c_void;
+    fn unorm2_getNFCInstance(st: *mut UErrorCode) -> *const c_void;
+    fn unorm2_getNFDInstance(st: *mut UErrorCode) -> *const c_void;
+    fn unorm2_getNFKCInstance(st: *mut UErrorCode) -> *const c_void;
+    fn unorm2_getNFKDInstance(st: *mut UErrorCode) -> *const c_void;
+    fn unorm2_getNFKCCasefoldInstance(st: *mut UErrorCode) -> *const c_void;
+    fn unorm2_normalize(n: *const c_void, s: *const u16, len: i32, d: *mut u16, cap: i32, st: *mut UErrorCode) -> i32;
+    fn unorm2_isNormalized(n: *const c_void, s: *const u16, len: i32, st: *mut UErrorCode) -> bool;
+    fn unorm2_getRawDecomposition(n: *const c_void, c: i32, d: *mut u16, cap: i32, st: *mut UErrorCode) -> i32;
+    fn uidna_openUTS46(options: u32, st: *mut UErrorCode) -> *mut c_void;
+    fn uidna_close(i: *mut c_void);
+    fn uidna_nameToASCII_UTF8(i: *const c_void, n: *const c_char, len: i32, d: *mut c_char, cap: i32, info: *mut IdnaInfo, st: *mut UErrorCode) -> i32;
+    fn uidna_nameToUnicodeUTF8(i: *const c_void, n: *const c_char, len: i32, d: *mut c_char, cap: i32, info: *mut IdnaInfo, st: *mut UErrorCode) -> i32;
+    fn ucnv_open(name: *const c_char, st: *mut UErrorCode) -> *mut c_void;
+    fn ucnv_close(c: *mut c_void);
+    fn ucnv_clone(c: *const c_void, st: *mut UErrorCode) -> *mut c_void;
+    fn ucnv_getName(c: *const c_void, st: *mut UErrorCode) -> *const c_char;
+    fn ucnv_getType(c: *const c_void) -> i32;
+    fn ucnv_getSubstChars(c: *const c_void, out: *mut c_char, len: *mut i8, st: *mut UErrorCode);
+    fn ucnv_setSubstChars(c: *mut c_void, s: *const c_char, len: i8, st: *mut UErrorCode);
+    fn ucnv_toUChars(c: *mut c_void, d: *mut u16, cap: i32, s: *const c_char, len: i32, st: *mut UErrorCode) -> i32;
+    fn ucnv_fromUChars(c: *mut c_void, d: *mut c_char, cap: i32, s: *const u16, len: i32, st: *mut UErrorCode) -> i32;
+    fn ucnv_toUnicode(c: *mut c_void, t: *mut *mut u16, tl: *const u16, s: *mut *const c_char, sl: *const c_char, off: *mut i32, flush: bool, st: *mut UErrorCode);
+    fn ucnv_fromUnicode(c: *mut c_void, t: *mut *mut c_char, tl: *const c_char, s: *mut *const u16, sl: *const u16, off: *mut i32, flush: bool, st: *mut UErrorCode);
+    fn ucnv_resetToUnicode(c: *mut c_void);
+    fn ucnv_resetFromUnicode(c: *mut c_void);
+    fn ucnv_setToUCallBack(c: *mut c_void, f: ToUCb, ctx: *const c_void, of: *mut Option<ToUCb>, oc: *mut *const c_void, st: *mut UErrorCode);
+    fn ucnv_setFromUCallBack(c: *mut c_void, f: FromUCb, ctx: *const c_void, of: *mut Option<FromUCb>, oc: *mut *const c_void, st: *mut UErrorCode);
+    fn ucnv_countAvailable() -> i32;
+    fn ucnv_getAvailableName(i: i32) -> *const c_char;
+    fn ucnv_countAliases(name: *const c_char, st: *mut UErrorCode) -> u16;
+    fn ucnv_getAlias(name: *const c_char, i: u16, st: *mut UErrorCode) -> *const c_char;
+    fn ucnv_countStandards() -> u16;
+    fn ucnv_getStandard(i: u16, st: *mut UErrorCode) -> *const c_char;
     fn uloc_addLikelySubtags(loc: *const c_char, out: *mut c_char, cap: i32, st: *mut UErrorCode) -> i32;
     fn uloc_minimizeSubtags(loc: *const c_char, out: *mut c_char, cap: i32, st: *mut UErrorCode) -> i32;
     fn ulistfmt_openForType(loc: *const c_char, ty: i32, width: i32, st: *mut UErrorCode) -> *mut c_void;
@@ -1904,3 +1937,10 @@ impl Drop for PatGen {
         unsafe { sys::udatpg_close(self.0) }
     }
 }
+
+mod cnv;
+mod uni;
+pub use uni::{idna, norm_is_normalized, norm_normalize, norm_raw_decomposition, IdnaOut};
+use uni::IdnaInfo;
+use cnv::{FromUCb, ToUCb};
+pub use cnv::{ucnv_aliases, ucnv_available, ucnv_convert, ucnv_standards, CnvStop, Ucnv};

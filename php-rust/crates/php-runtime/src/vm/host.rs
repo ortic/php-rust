@@ -4362,7 +4362,7 @@ impl<'m> super::Vm<'m> {
                     }
                     seen.push(addr);
                     let b = orc.borrow();
-                    if php_types::is_unserializable_handle_class(b.class_name.as_bytes()) {
+                    if php_types::is_unserializable_handle_class(b.class_name.as_bytes()) || b.props.iter().any(|(k, _)| php_types::hidden_prop_owner(k).is_some()) {
                         return Some(String::from_utf8_lossy(b.class_name.as_bytes()).into_owned());
                     }
                     let vals: Vec<Zval> = b.props.iter().map(|(_, val)| val.clone()).collect();

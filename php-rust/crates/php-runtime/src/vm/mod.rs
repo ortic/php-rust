@@ -13545,7 +13545,12 @@ impl<'m> Vm<'m> {
         if !self.instance_of(cid, throwable_id) {
             return;
         }
-        let top = self.frames.len() - 1;
+        // A throwable created inside a prelude (internal) function takes the
+        // location of the nearest user frame, like one created in C.
+        let top = (0..self.frames.len())
+            .rev()
+            .find(|&i| self.frames[i].func.file.as_ref() != b"prelude")
+            .unwrap_or(self.frames.len() - 1);
         let line = self.cur_line(top);
         // The throwable's file is the defining file of the function where it was
         // constructed (`new` site), not the entry module — so `getFile()` and the
@@ -18720,7 +18725,7 @@ fn apply_cast(kind: CastKind, a: &Zval, d: &mut Diags) -> Zval {
                 let mut arr = PhpArray::new();
                 // An opaque handle class (GdImage, NumberFormatter) casts to [].
                 let opaque = is_opaque_handle_class(ob.class_name.as_bytes());
-                for (key, val) in ob.props.iter().filter(|_| !opaque) {
+                for (key, val) in ob.props.iter().filter(|(k, _)| !opaque && php_types::hidden_prop_owner(k).is_none()) {
                     // An uninitialized typed property is absent from the cast.
                     if matches!(val, Zval::Undef) {
                         continue;

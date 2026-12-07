@@ -19,7 +19,8 @@ pub(crate) fn var_dump(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
 /// keeps their state in private `__…` slots, which debug dumps must hide (the
 /// oracle shows `object(PDO)#1 (0) {}`, and only `queryString` on a statement).
 pub(crate) fn pdo_hidden_prop(key: &[u8]) -> bool {
-    key.starts_with(b"\0PDO\0__")
+    php_types::hidden_prop_owner(key).is_some()
+        || key.starts_with(b"\0PDO\0__")
         || key.starts_with(b"\0PDOStatement\0__")
         || key.starts_with(b"\0PDORow\0__")
 }
@@ -537,7 +538,7 @@ pub(crate) fn export_into(out: &mut Vec<u8>, v: &Zval, level: usize, seen: &mut 
             // (a private property is exported under its plain, unmangled name).
             // An opaque handle class (GdImage) exports none at all.
             if !php_types::is_opaque_handle_class(obj.class_name.as_bytes()) {
-                for (k, val) in obj.props.iter() {
+                for (k, val) in obj.props.iter().filter(|(k, _)| php_types::hidden_prop_owner(k).is_none()) {
                     let (disp, _) = php_types::unmangle_prop_key(k, &obj.info);
                     spaces(out, level + 2);
                     export_str(out, disp);

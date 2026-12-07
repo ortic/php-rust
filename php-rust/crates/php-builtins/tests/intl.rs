@@ -1227,3 +1227,113 @@ string(125) "IntlDatePatternGenerator::create(): Locale string too long, should 
 ValueError: IntlListFormatter::__construct(): Argument #1 ($locale) must be less than or equal to 156 characters
 "#);
 }
+
+#[test]
+fn uconverter_normalizer_idn_error_modes() {
+    let out = run(r#"
+var_dump(bin2hex(UConverter::transcode("caf\xe9", 'UTF-8', 'latin1')), bin2hex(UConverter::transcode("\xe2\x82\xac", 'ISO-8859-1', 'UTF-8', ['to_subst' => '?'])));
+var_dump(UConverter::transcode("x", 'nope-enc', 'UTF-8'), intl_get_error_message());
+$c = new UConverter('UTF-8', 'ISO-8859-1');
+var_dump($c->getSourceEncoding(), $c->getDestinationEncoding(), $c->getSourceType(), bin2hex($c->getSubstChars()), $c->convert("caf\xe9"), bin2hex($c->convert("café", true)));
+var_dump($c->setSourceEncoding('bogus'), $c->getErrorCode(), $c->getErrorMessage(), UConverter::reasonText(UConverter::REASON_ILLEGAL), UConverter::getAliases('latin1')[4]);
+try { new UConverter('bogus'); } catch (Throwable $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; }
+var_dump($c, (array)$c, clone $c == $c);
+class C2 extends UConverter {
+  function toUCallback(int $reason, string $source, string $codeUnits, &$error): array|string|int|null { echo "to: $reason [$source] ", bin2hex($codeUnits), " $error\n"; return parent::toUCallback($reason, $source, $codeUnits, $error); }
+  function fromUCallback(int $reason, array $source, int $codePoint, &$error): array|string|int|null { echo "from: $reason ", json_encode($source), " $codePoint $error\n"; return parent::fromUCallback($reason, $source, $codePoint, $error); }
+}
+$k = new C2('ISO-8859-1', 'UTF-8'); var_dump(bin2hex($k->convert("\xffa\xe2\x82\xacb")), bin2hex($k->convert("x\xe2\x82")), $k->getErrorMessage()); unset($k);
+class C3 extends UConverter { function toUCallback(int $r, string $s, string $cu, &$e): array|string|int|null { echo "t$r "; if ($r < 3) { $e = 0; return [0x1F600, 'é', null]; } return null; }
+  function fromUCallback(int $r, array $s, int $cp, &$e): array|string|int|null { echo "f$r "; if ($r < 3) { $e = 0; return [65, 'xy']; } return null; } }
+$d = new C3('ASCII', 'UTF-8'); var_dump(bin2hex($d->convert("a\xffb\xc3\xa9"))); unset($d); echo "\n";
+class C4 extends UConverter { function toUCallback(int $r, string $s, string $cu, &$e): array|string|int|null { return 'Q'; } }
+$e = new C4('ASCII', 'UTF-8'); var_dump($e->convert("ab"), $e->getErrorCode(), $e->getErrorMessage(), $e->convert("a\xff"), $e->getErrorMessage()); unset($e);
+class C5 extends UConverter { public $mine = 1; }
+$f = new C5('ASCII', 'UTF-8'); var_dump($f->convert("a\xffb\xc3\xa9"), $f); unset($f);
+var_dump(Normalizer::normalize("ＡＢＣ Straße ﬁ", Normalizer::NFKC_CF), Normalizer::getRawDecomposition('가'), normalizer_get_raw_decomposition('ab'), intl_get_error_message(), Normalizer::normalize("a\xff"), intl_get_error_message());
+try { Normalizer::normalize('x', 99); } catch (Throwable $e) { echo $e->getMessage(), "\n"; }
+$i = null; var_dump(idn_to_ascii('Bücher.de', IDNA_DEFAULT, INTL_IDNA_VARIANT_UTS46, $i), $i, idn_to_ascii('a..b'), idn_to_ascii('ⅷ.com'), idn_to_utf8('xn--bcher-kva.de'));
+ini_set('intl.use_exceptions', 1);
+try { (new NumberFormatter('en', NumberFormatter::DECIMAL))->parse('abc'); } catch (IntlException $e) { echo $e->getMessage(), ' @', $e->getLine(), "\n"; }
+ini_set('intl.use_exceptions', 0);
+"#);
+    assert_eq!(out, r#"string(10) "636166c3a9"
+string(2) "3f"
+bool(false)
+string(93) "UConverter::transcode(): Error setting encoding: 4 - U_FILE_ACCESS_ERROR: U_FILE_ACCESS_ERROR"
+string(10) "ISO-8859-1"
+string(5) "UTF-8"
+int(3)
+string(2) "1a"
+string(5) "café"
+string(8) "636166e9"
+bool(false)
+int(4)
+string(91) "UConverter::setSourceEncoding(): returned error 4: U_FILE_ACCESS_ERROR: U_FILE_ACCESS_ERROR"
+string(14) "REASON_ILLEGAL"
+string(6) "latin1"
+IntlException: UConverter::__construct(): returned error 4: U_FILE_ACCESS_ERROR
+object(UConverter)#1 (0) {
+}
+array(0) {
+}
+bool(true)
+to: 3 []  0
+to: 1 [a€b] ff 12
+to: 3 []  0
+to: 1 [a€b] ff 12
+from: 3 [] 0 0
+from: 0 [65533] 65533 10
+from: 0 [8364] 8364 10
+from: 3 [] 0 0
+from: 0 [65533] 65533 10
+from: 0 [8364] 8364 10
+to: 3 []  0
+to: 1 [] e282 11
+to: 3 []  0
+to: 1 [] e282 11
+from: 3 [] 0 0
+from: 0 [65533] 65533 10
+from: 3 [] 0 0
+from: 0 [65533] 65533 10
+string(16) "efbfbd61efbfbd62"
+string(8) "78efbfbd"
+string(12) "U_ZERO_ERROR"
+to: 4 []  0
+from: 4 [] 0 0
+to: 4 []  0
+from: 4 [] 0 0
+t3 t1 t3 t1 f3 f0 f0 f0 f3 f0 f0 f0 string(22) "6141787941787962417879"
+t4 f4 t4 f4 
+string(2) "ab"
+int(15)
+string(90) "UConverter::convert(): Buffer overrun 1 bytes needed, 0 available: U_BUFFER_OVERFLOW_ERROR"
+bool(false)
+string(84) "UConverter::convert(): returned error 12: U_ILLEGAL_CHAR_FOUND: U_ILLEGAL_CHAR_FOUND"
+string(8) "a�b�"
+object(C5)#2 (1) {
+  ["mine"]=>
+  int(1)
+}
+string(14) "abc strasse fi"
+string(6) "가"
+NULL
+string(125) "normalizer_get_raw_decomposition(): Input string must be exactly one UTF-8 encoded code point long.: U_ILLEGAL_ARGUMENT_ERROR"
+bool(false)
+string(86) "Normalizer::normalize(): Error converting input string to UTF-16: U_INVALID_CHAR_FOUND"
+Normalizer::normalize(): Argument #2 ($form) must be a a valid normalization form
+string(16) "xn--bcher-kva.de"
+array(3) {
+  ["result"]=>
+  string(16) "xn--bcher-kva.de"
+  ["isTransitionalDifferent"]=>
+  bool(false)
+  ["errors"]=>
+  int(0)
+}
+bool(false)
+string(8) "viii.com"
+string(10) "bücher.de"
+NumberFormatter::parse(): Number parsing failed @25
+"#);
+}
