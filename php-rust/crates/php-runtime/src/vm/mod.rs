@@ -81,7 +81,7 @@ mod dom;
 pub mod cli_stream;
 mod exceptions;
 mod arg_slot; mod lazy_access; mod proc_env; mod class_fp; mod field_plain; mod gc_probe; mod hint_memo; mod hot; mod ic_scoped; mod seed_index; mod aa_through;
-mod preg_args; mod openssl_out; mod highlight; mod unset_dyn; mod deprecated_attr; mod hidden_methods;
+mod preg_args; mod openssl_out; mod highlight; mod unset_dyn; mod deprecated_attr; mod ext_table; mod hidden_methods;
 mod null_arg; // S-194 C4, N2, P1, T1, B2, C3b
 pub(crate) mod builtin_fast;
 pub(crate) mod call_bind;
@@ -14969,7 +14969,7 @@ host_builtins! {
     b"__highlight" => vm.ho_highlight(args),
     b"__unset_var" => vm.ho_unset_var(args),
     b"__var_dyn_quiet" => vm.ho_var_dyn_quiet(args),
-    b"__deprecated_fn" => vm.ho_deprecated_fn(args),
+    b"__deprecated_fn" => vm.ho_deprecated_fn(args), b"__ext_funcs" => vm.ho_ext_table(0, args), b"__ext_classes" => vm.ho_ext_table(1, args), b"__ext_of" => vm.ho_ext_table(2, args),
     b"__static_prop_quiet" => vm.ho_static_prop_quiet(args),
     b"token_name" => vm.ho_token_name(args),
     b"array_map" => vm.ho_array_map(args),

@@ -13,6 +13,7 @@ final class HashContext {
     public $__buf = '';
     public $__key = null;
 }
+function get_extension_funcs(string $extension): array|false { return extension_loaded($extension) ? __ext_funcs($extension) : false; }
 function hash_init($algo, $flags = 0, $key = '') {
     try { hash($algo, ''); } catch (ValueError $e) {
         // hash_init()'s message has no trailing `, "x" given` (unlike hash()).

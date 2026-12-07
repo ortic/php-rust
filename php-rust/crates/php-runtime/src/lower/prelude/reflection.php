@@ -156,6 +156,8 @@ class ReflectionClass implements Reflector {
     }
     public function getFileName() { $l = __reflect_class_loc($this->name); return $l[0]; }
     public function isInternal() { return $this->getFileName() === false; }
+    public function getExtensionName() { return $this->isInternal() ? __ext_of(1, $this->name) : false; }
+    public function getExtension() { $e = $this->getExtensionName(); return $e === false ? null : new ReflectionExtension($e); }
     public function isUserDefined() { return $this->getFileName() !== false; }
     public function getDocComment() { return __reflect_class_doc($this->name); }
     public function isReadOnly() { return __reflect_class_modifiers($this->name)['readonly'] ?? false; }
@@ -895,6 +897,8 @@ class ReflectionFunction extends ReflectionFunctionAbstract {
     public function getEndLine() { return $this->__info['endLine'] ?? false; }
     public function isUserDefined() { return ($this->__info['file'] ?? false) !== false; }
     public function isInternal() { return ($this->__info['file'] ?? false) === false; }
+    public function getExtensionName() { return $this->isInternal() ? __ext_of(0, $this->name) : false; }
+    public function getExtension() { $e = $this->getExtensionName(); return $e === false ? null : new ReflectionExtension($e); }
     public function isClosure() { return $this->__closure !== null; }
     // Anonymous = a genuine `function () {}` literal; a first-class callable
     // or method-backed closure reports the named function (Zend checks the
@@ -1129,6 +1133,8 @@ class ReflectionMethod extends ReflectionFunctionAbstract {
     public function getTentativeReturnType() { return null; }
     public function isUserDefined() { return ($this->__info['file'] ?? false) !== false; }
     public function isInternal() { return ($this->__info['file'] ?? false) === false; }
+    public function getExtensionName() { return $this->isInternal() ? __ext_of(1, $this->class) : false; }
+    public function getExtension() { $e = $this->getExtensionName(); return $e === false ? null : new ReflectionExtension($e); }
     public function isDestructor() { return strcasecmp($this->name, '__destruct') === 0; }
     public function getDeclaringClass() { return new ReflectionClass($this->__info['declaringClass']); }
     public function getFileName() { return $this->__info['file']; }
@@ -1341,6 +1347,9 @@ class ReflectionExtension implements Reflector {
     }
     public function getName() { return $this->name; }
     public function getVersion() { return phpversion($this->name); }
+    public function getFunctions() { $r = []; foreach (__ext_funcs($this->name) ?: [] as $f) { $r[$f] = new ReflectionFunction($f); } return $r; }
+    public function getClassNames() { return __ext_classes($this->name); }
+    public function getClasses() { $r = []; foreach (__ext_classes($this->name) as $c) { $r[$c] = new ReflectionClass($c); } return $r; }
     // phpr's registered extensions are all statically built in, never runtime-loaded.
     public function isPersistent() { return true; }
     public function isTemporary() { return false; }

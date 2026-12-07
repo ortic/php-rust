@@ -1976,3 +1976,51 @@ string(41) "1,000,000,000,000,000,000,000,000,000,000"
 string(122) "MessageFormatter::formatMessage(): Found PHP float with absolute value too large for 32 bit integer argument: U_ZERO_ERROR"
 "#);
 }
+
+#[test]
+fn extension_tables_and_reflection_extension_names() {
+    // get_extension_funcs() and Reflection*::getExtension[Name]() from the
+    // generated table in vm/ext_table.rs (only names phpr defines).
+    let out = run(r#"
+var_dump(get_extension_funcs("Reflection"), get_extension_funcs("nope"), get_extension_funcs("CORE") === get_extension_funcs("Core"));
+try { get_extension_funcs(); } catch (Error $e) { echo $e->getMessage(), "\n"; }
+$r = new ReflectionFunction("strlen"); var_dump($r->getExtensionName(), $r->getExtension()?->getName());
+$f = function(){}; var_dump((new ReflectionFunction($f))->getExtensionName(), (new ReflectionFunction($f))->getExtension());
+var_dump((new ReflectionClass("ArrayObject"))->getExtensionName(), (new ReflectionMethod("ArrayObject", "count"))->getExtensionName(), (new ReflectionClass("stdClass"))->getExtensionName());
+class U {} var_dump((new ReflectionClass("U"))->getExtensionName(), (new ReflectionClass("U"))->getExtension());
+echo implode(",", array_keys((new ReflectionExtension("ctype"))->getFunctions())), "\n";
+print_r((new ReflectionExtension("json"))->getClassNames()); print_r(array_keys((new ReflectionExtension("json"))->getClasses()));
+var_dump((new ReflectionFunction('numfmt_create'))->getExtensionName(), (new ReflectionClass('NumberFormatter'))->getExtensionName(), (new ReflectionClass('IntlChar'))->getExtension()->getName());
+echo implode(',', get_extension_funcs('ctype')), "\n", count(get_extension_funcs('intl')), ' ', count(get_extension_funcs('json')), "\n";
+"#);
+    assert_eq!(out, r#"bool(false)
+bool(false)
+bool(true)
+get_extension_funcs() expects exactly 1 argument, 0 given
+string(4) "Core"
+string(4) "Core"
+bool(false)
+NULL
+string(3) "SPL"
+string(3) "SPL"
+string(4) "Core"
+bool(false)
+NULL
+ctype_alnum,ctype_alpha,ctype_cntrl,ctype_digit,ctype_lower,ctype_graph,ctype_print,ctype_punct,ctype_space,ctype_upper,ctype_xdigit
+Array
+(
+    [0] => JsonSerializable
+    [1] => JsonException
+)
+Array
+(
+    [0] => JsonSerializable
+    [1] => JsonException
+)
+string(4) "intl"
+string(4) "intl"
+string(4) "intl"
+ctype_alnum,ctype_alpha,ctype_cntrl,ctype_digit,ctype_lower,ctype_graph,ctype_print,ctype_punct,ctype_space,ctype_upper,ctype_xdigit
+187 5
+"#);
+}
