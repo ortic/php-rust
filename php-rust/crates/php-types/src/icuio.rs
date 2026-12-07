@@ -1939,7 +1939,9 @@ impl Drop for PatGen {
 }
 
 mod cnv;
+mod loc;
 mod uni;
+pub use loc::locale_keywords;
 pub use uni::{idna, norm_is_normalized, norm_normalize, norm_raw_decomposition, IdnaOut};
 use uni::IdnaInfo;
 use cnv::{FromUCb, ToUCb};

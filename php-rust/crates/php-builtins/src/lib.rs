@@ -535,6 +535,7 @@ pub fn registry() -> Registry {
     add(b"__intl_locale_default", intl::intl_locale_default);
     add(b"__intl_loc_part", intl::intl_loc_part);
     add(b"__intl_loc_disp", intl::intl_loc_disp);
+    add(b"__intl_loc_keywords", intl::intl_loc_keywords);
     add(b"__intl_loc_iso3", intl::intl_loc_iso3);
     add(b"__intl_obj_locale", intl::intl_obj_locale);
     add(b"__numfmt_open", intl::numfmt_open);

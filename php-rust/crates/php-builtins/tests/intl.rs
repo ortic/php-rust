@@ -1384,3 +1384,43 @@ bool(false)
 int(0)
 "#);
 }
+
+#[test]
+fn locale_ported_from_locale_methods() {
+    let out = run(r#"
+foreach (['i-enochian', 'zh-min', 'x-AAAAAA', 'sl_IT_nedis-a-kirti-x-xyz', 'de-CH-x-phonebk', 'en-US-u-islamCal'] as $l) {
+    echo $l, ': ', json_encode(Locale::parseLocale($l)), ' ', json_encode(locale_get_all_variants($l)), ' ', json_encode(Locale::getKeywords($l)), ' ', var_export(Locale::getRegion($l), true), "\n";
+}
+var_dump(Locale::getDisplayLanguage('art-lojban', 'en'), locale_get_display_script('i-enochian', 'en'));
+foreach ([fn() => Locale::getAllVariants("a\0b"), fn() => locale_lookup(['en'], "x\0"), fn() => Locale::filterMatches('de', "d\0e")] as $f) {
+    try { $f(); } catch (ValueError $e) { echo $e->getMessage(), "\n"; }
+}
+var_dump(Locale::getDisplayName(str_repeat('a', 158)), intl_get_error_message());
+var_dump(locale_compose(['language' => 'en', 'region' => 1]), intl_get_error_message());
+var_dump(Locale::lookup([], 'fr_FR', false, 'en-US'), locale_lookup([''], 'de-DE', false, 'en-US'), intl_get_error_message());
+var_dump(idn_to_ascii(str_repeat('a.', 126) . 'aaaa', 0, INTL_IDNA_VARIANT_UTS46, $info), $info, STRLEN('ab'));
+"#);
+    assert_eq!(out, r#"i-enochian: {"grandfathered":"i-enochian"} [] {"x":"i-enochian"} NULL
+zh-min: {"grandfathered":"zh-min"} [] null NULL
+x-AAAAAA: {"private0":"AAAAAA"} [] {"x":"aaaaaa"} ''
+sl_IT_nedis-a-kirti-x-xyz: {"language":"sl","region":"IT","variant0":"NEDIS","private0":"xyz"} ["NEDIS"] null 'IT'
+de-CH-x-phonebk: {"language":"de","region":"CH","private0":"phonebk"} [] {"x":"phonebk"} 'CH'
+en-US-u-islamCal: {"language":"en","region":"US"} [] {"attribute":"islamcal"} 'US'
+string(6) "Lojban"
+bool(false)
+Locale::getAllVariants(): Argument #1 ($locale) must not contain any null bytes
+locale_lookup(): Argument #2 ($locale) must not contain any null bytes
+Locale::filterMatches(): Argument #2 ($locale) must not contain any null bytes
+bool(false)
+string(65) "Locale::getDisplayName(): name too long: U_ILLEGAL_ARGUMENT_ERROR"
+bool(false)
+string(83) "locale_compose(): parameter array element is not a string: U_ILLEGAL_ARGUMENT_ERROR"
+string(0) ""
+string(5) "en-US"
+string(74) "locale_lookup(): unable to canonicalize lang_tag: U_ILLEGAL_ARGUMENT_ERROR"
+bool(false)
+array(0) {
+}
+int(2)
+"#);
+}

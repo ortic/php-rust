@@ -184,6 +184,21 @@ pub fn intl_loc_iso3(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
     let l = arg_bytes(args, ctx, 0);
     Ok(str_z(icuio::locale_iso3_language(&l)))
 }
+/// `__intl_loc_keywords($locale)` → [keyword => value], null when ICU opens
+/// no keyword enumeration, false (status set) on a value lookup failure.
+pub fn intl_loc_keywords(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let l = arg_bytes(args, ctx, 0);
+    Ok(ok_or_false(icuio::locale_keywords(&l).map(|kw| match kw {
+        None => Zval::Null,
+        Some(kw) => {
+            let mut a = PhpArray::new();
+            for (k, v) in kw {
+                a.insert(php_types::Key::from_bytes(&k), str_z(v));
+            }
+            Zval::Array(std::rc::Rc::new(a))
+        }
+    })))
+}
 /// `__intl_loc_disp($locale, $inLocale, $part)` (0 = full display name).
 pub fn intl_loc_disp(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
     let l = arg_bytes(args, ctx, 0);

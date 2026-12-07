@@ -449,147 +449,258 @@ class Locale {
     }
     public static function getDefault(): string { __intl_err(0, ''); return self::__default(); }
     public static function setDefault(string $locale): bool {
-        __intl_err(0, '');
-        ini_set('intl.default_locale', $locale);
+        self::__path('Locale::setDefault', 1, 'locale', $locale);
+        ini_set('intl.default_locale', $locale === '' ? __intl_locale_default() : $locale);
         return true;
     }
-    public static function __part($locale, $part) {
-        __intl_err(0, '');
-        $r = __intl_loc_part($locale === '' ? self::__default() : $locale, $part);
-        return $r === false ? null : $r;
+    // ext/intl's LOC_GRANDFATHERED (lowercased) => LOC_PREFERRED_GRANDFATHERED.
+    private static $__gf = ['art-lojban' => 'jbo', 'cel-gaulish' => 'cel-gaulish', 'en-gb-oed' => 'en-GB-oxendict', 'i-ami' => 'ami', 'i-bnn' => 'bnn', 'i-default' => 'i-default', 'i-enochian' => 'i-enochian', 'i-hak' => 'hak', 'i-klingon' => 'tlh', 'i-lux' => 'lb', 'i-mingo' => 'i-mingo', 'i-navajo' => 'nv', 'i-pwn' => 'pwn', 'i-tao' => 'tao', 'i-tay' => 'tay', 'i-tsu' => 'tsu', 'no-bok' => 'nb', 'no-nyn' => 'nn', 'sgn-be-fr' => 'sfb', 'sgn-be-nl' => 'vgt', 'sgn-br' => 'bzs', 'sgn-ch-de' => 'sgg', 'sgn-co' => 'csn', 'sgn-de' => 'gsg', 'sgn-dk' => 'dsl', 'sgn-es' => 'ssp', 'sgn-fr' => 'fsl', 'sgn-gb' => 'bfi', 'sgn-gr' => 'gss', 'sgn-ie' => 'isg', 'sgn-it' => 'ise', 'sgn-jp' => 'jsl', 'sgn-mx' => 'mfs', 'sgn-ni' => 'ncs', 'sgn-nl' => 'dse', 'sgn-no' => 'nsl', 'sgn-pt' => 'psr', 'sgn-se' => 'swl', 'sgn-us' => 'ase', 'sgn-za' => 'sfs', 'zh-cmn' => 'cmn', 'zh-cmn-hans' => 'cmn-Hans', 'zh-cmn-hant' => 'cmn-Hant', 'zh-gan' => 'gan', 'zh-guoyu' => 'cmn', 'zh-hakka' => 'hak', 'zh-min' => 'zh-min', 'zh-min-nan' => 'nan', 'zh-wuu' => 'wuu', 'zh-xiang' => 'hsn'];
+    // Z_PARAM_PATH: an embedded NUL is a ValueError.
+    public static function __path($fn, $n, $name, $v) {
+        if (strpos($v, "\0") !== false) { throw new ValueError("$fn(): Argument #$n (\$$name) must not contain any null bytes"); }
     }
-    public static function canonicalize(string $locale): ?string { return self::__part($locale, 0); }
-    public static function getPrimaryLanguage(string $locale): ?string { return self::__part($locale, 1); }
-    public static function getScript(string $locale): ?string { return self::__part($locale, 2); }
-    public static function getRegion(string $locale): ?string { return self::__part($locale, 3); }
-    public static function __disp($locale, $displayLocale, $part) {
-        __intl_err(0, '');
-        $in = ($displayLocale === null || $displayLocale === '') ? self::__default() : $displayLocale;
-        return __intl_loc_disp($locale === '' ? self::__default() : $locale, $in, $part);
+    // INTL_CHECK_LOCALE_LEN: true (error set) when the locale is too long.
+    public static function __long($fn, $loc) {
+        if (strlen($loc) <= INTL_MAX_LOCALE_LEN) { return false; }
+        __intl_err(U_ILLEGAL_ARGUMENT_ERROR, "$fn(): Locale string too long, should be no longer than " . INTL_MAX_LOCALE_LEN . ' characters');
+        return true;
     }
-    public static function getDisplayName(string $locale, ?string $displayLocale = null): string|false { return self::__disp($locale, $displayLocale, 0); }
-    public static function getDisplayLanguage(string $locale, ?string $displayLocale = null): string|false { return self::__disp($locale, $displayLocale, 1); }
-    public static function getDisplayScript(string $locale, ?string $displayLocale = null): string|false { return self::__disp($locale, $displayLocale, 2); }
-    public static function getDisplayRegion(string $locale, ?string $displayLocale = null): string|false { return self::__disp($locale, $displayLocale, 3); }
-    public static function getDisplayVariant(string $locale, ?string $displayLocale = null): string|false { return self::__disp($locale, $displayLocale, 4); }
-    public static function parseLocale(string $locale): ?array {
-        __intl_err(0, '');
-        $out = [];
-        foreach ([1 => 'language', 2 => 'script', 3 => 'region'] as $p => $k) {
-            $v = __intl_loc_part($locale, $p);
-            if ($v !== false && $v !== '') { $out[$k] = $v; }
+    public static function __isSep($c) { return $c === '_' || $c === '-'; }
+    // getSingletonPos: the offset of the first singleton subtag, 0 for a
+    // leading one ("x-…"), -1 for none.
+    public static function __singleton($s) {
+        $len = strlen($s);
+        for ($i = 0; $i < $len; $i++) {
+            if (!self::__isSep($s[$i])) { continue; }
+            if ($i === 1) { return 0; }
+            if ($i + 2 < $len && self::__isSep($s[$i + 2])) { return $i + 1; }
         }
-        foreach (self::__variants($locale) as $i => $v) { $out['variant' . $i] = $v; }
-        foreach (self::__private($locale) as $i => $v) { $out['private' . $i] = $v; }
-        return $out;
+        return -1;
     }
-    // The variant subtags, up to a private-use singleton ("x").
-    public static function __variants($locale) {
-        $out = [];
-        $var = __intl_loc_part($locale, 4);
-        if ($var === false || $var === '') { return $out; }
-        foreach (preg_split('/[-_]/', $var) as $v) {
-            if ($v === '') { continue; }
-            if (strcasecmp($v, 'x') === 0) { break; }
-            $out[] = $v;
+    // get_icu_value_internal → [result, value]: 1 found, -1 empty, 0 error.
+    public static function __icu($loc, $tag, $fromParse = false) {
+        if (strlen($loc) > INTL_MAX_LOCALE_LEN) { return [0, null]; }
+        if ($tag !== 'canonicalize') {
+            // A grandfathered or x-/i- prefixed tag yields its value WITHOUT setting
+            // the result (php-src quirk: locale_parse then lists no language).
+            if (isset(self::$__gf[strtolower($loc)])) { return [0, $tag === 'language' ? $loc : null]; }
+            if ($fromParse) {
+                if ($tag === 'language' && strlen($loc) > 1 && strpos('xXiI', $loc[0]) !== false && self::__isSep($loc[1])) { return [0, $loc]; }
+                $p = self::__singleton($loc);
+                if ($p === 0) { return [0, null]; }
+                if ($p > 0) { $loc = substr($loc, 0, $p - 1); }
+            }
         }
-        return $out;
+        $v = __intl_loc_part($loc, ['canonicalize' => 0, 'language' => 1, 'script' => 2, 'region' => 3, 'variant' => 4][$tag]);
+        if ($v === false) { return [0, null]; }
+        return $v === '' ? [-1, null] : [1, $v];
     }
-    // The subtags after the private-use singleton of the raw tag.
-    public static function __private($locale) {
-        if (!preg_match('/(?:^|[-_])[xX][-_](.*)$/', $locale, $m)) { return []; }
-        return array_values(array_filter(preg_split('/[-_]/', $m[1]), 'strlen'));
-    }
-    public static function getAllVariants(string $locale): ?array {
+    // get_icu_value_src_php
+    public static function __part($fn, $locale, $tag) {
         __intl_err(0, '');
-        return self::__variants($locale === '' ? self::__default() : $locale);
-    }
-    // uloc keywords: "@k=v;k2=v2", names lowercased and sorted like ICU's
-    // enumeration; null when the locale has none.
-    public static function getKeywords(string $locale): array|false|null {
-        __intl_err(0, '');
+        self::__path($fn, 1, 'locale', $locale);
         if ($locale === '') { $locale = self::__default(); }
-        $at = strpos($locale, '@');
-        if ($at === false) { return null; }
-        $out = [];
-        foreach (explode(';', substr($locale, $at + 1)) as $kv) {
-            $eq = strpos($kv, '=');
-            if ($eq === false) { continue; }
-            $k = strtolower(trim(substr($kv, 0, $eq)));
-            $v = trim(substr($kv, $eq + 1));
-            if ($k !== '' && $v !== '') { $out[$k] = $v; }
+        if (self::__long($fn, $locale)) { return null; }
+        [$r, $v] = self::__icu($locale, $tag);
+        if ($r === -1) { return ''; }
+        if ($v !== null) { return $v; }
+        __intl_err(0, "$fn(): unable to get locale $tag");
+        return null;
+    }
+    public static function canonicalize(string $locale): ?string { return self::__part('Locale::canonicalize', $locale, 'canonicalize'); }
+    public static function getPrimaryLanguage(string $locale): ?string { return self::__part('Locale::getPrimaryLanguage', $locale, 'language'); }
+    public static function getScript(string $locale): ?string { return self::__part('Locale::getScript', $locale, 'script'); }
+    public static function getRegion(string $locale): ?string { return self::__part('Locale::getRegion', $locale, 'region'); }
+    // get_icu_disp_value_src_php
+    public static function __disp($fn, $locale, $displayLocale, $tag) {
+        __intl_err(0, '');
+        self::__path($fn, 1, 'locale', $locale);
+        if ($displayLocale !== null) { self::__path($fn, 2, 'displayLocale', $displayLocale); }
+        if (strlen($locale) > 157) { __intl_err(U_ILLEGAL_ARGUMENT_ERROR, "$fn(): name too long"); return false; }
+        if ($locale === '') { $locale = self::__default(); }
+        if ($tag !== 'name') {
+            $k = strtolower($locale);
+            if (isset(self::$__gf[$k])) {
+                if ($tag !== 'language') { return false; }
+                $locale = self::$__gf[$k];
+            }
         }
-        if ($out === []) { return null; }
-        ksort($out, SORT_STRING);
+        $r = __intl_loc_disp($locale, $displayLocale ?? self::__default(), ['name' => 0, 'language' => 1, 'script' => 2, 'region' => 3, 'variant' => 4][$tag]);
+        if ($r === false) { __intl_err(__intl_status(), "$fn(): unable to get locale $tag"); }
+        return $r;
+    }
+    public static function getDisplayName(string $locale, ?string $displayLocale = null): string|false { return self::__disp('Locale::getDisplayName', $locale, $displayLocale, 'name'); }
+    public static function getDisplayLanguage(string $locale, ?string $displayLocale = null): string|false { return self::__disp('Locale::getDisplayLanguage', $locale, $displayLocale, 'language'); }
+    public static function getDisplayScript(string $locale, ?string $displayLocale = null): string|false { return self::__disp('Locale::getDisplayScript', $locale, $displayLocale, 'script'); }
+    public static function getDisplayRegion(string $locale, ?string $displayLocale = null): string|false { return self::__disp('Locale::getDisplayRegion', $locale, $displayLocale, 'region'); }
+    public static function getDisplayVariant(string $locale, ?string $displayLocale = null): string|false { return self::__disp('Locale::getDisplayVariant', $locale, $displayLocale, 'variant'); }
+    // php_strtok_r over "-_": the first token, then the following ones while
+    // they are longer than one character.
+    public static function __toks($v) {
+        $out = [];
+        foreach (preg_split('/[-_]+/', $v, -1, PREG_SPLIT_NO_EMPTY) as $i => $t) {
+            if ($i > 0 && strlen($t) <= 1) { break; }
+            $out[] = $t;
+        }
         return $out;
     }
-    public static function composeLocale(array $subtags): string|false {
-        return self::__compose('Locale::composeLocale', $subtags);
+    // get_private_subtags: what follows the "x" singleton, null if nothing.
+    public static function __privateTags($s) {
+        $len = strlen($s);
+        if ($len === 0) { return null; }
+        while (($p = self::__singleton($s)) > -1) {
+            if ($s[$p] === 'x' || $s[$p] === 'X') { return $p + 2 === $len ? null : substr($s, $p + 2); }
+            if ($p + 1 >= $len) { return null; }
+            $s = substr($s, $p + 1);
+            $len = strlen($s);
+        }
+        return null;
     }
-    // locale_methods.c: language, extlang*, script, region, variant*, private*
-    // (each either the bare key — string or array — or key0..keyN).
+    public static function parseLocale(string $locale): ?array { return self::__parse('Locale::parseLocale', $locale); }
+    public static function __parse($fn, $locale) {
+        __intl_err(0, '');
+        self::__path($fn, 1, 'locale', $locale);
+        if (self::__long($fn, $locale)) { return null; }
+        if ($locale === '') { $locale = self::__default(); }
+        if (isset(self::$__gf[strtolower($locale)])) { return ['grandfathered' => $locale]; }
+        $out = [];
+        foreach (['language', 'script', 'region'] as $t) {
+            [$r, $v] = self::__icu($locale, $t, true);
+            if ($r === 1) { $out[$t] = $v; }
+        }
+        [$r, $v] = self::__icu($locale, 'variant', true);
+        if ($r > 0) { foreach (self::__toks($v) as $i => $t) { $out['variant' . $i] = $t; } }
+        $p = self::__privateTags($locale);
+        if ($p !== null) { foreach (self::__toks($p) as $i => $t) { $out['private' . $i] = $t; } }
+        return $out;
+    }
+    public static function getAllVariants(string $locale): ?array { return self::__variants('Locale::getAllVariants', $locale); }
+    public static function __variants($fn, $locale) {
+        __intl_err(0, '');
+        self::__path($fn, 1, 'locale', $locale);
+        if ($locale === '') { $locale = self::__default(); }
+        if (self::__long($fn, $locale)) { return null; }
+        if (isset(self::$__gf[strtolower($locale)])) { return []; }
+        [$r, $v] = self::__icu($locale, 'variant');
+        return $r > 0 ? self::__toks($v) : [];
+    }
+    public static function getKeywords(string $locale): array|false|null { return self::__keywords('Locale::getKeywords', $locale); }
+    public static function __keywords($fn, $locale) {
+        __intl_err(0, '');
+        self::__path($fn, 1, 'locale', $locale);
+        if (self::__long($fn, $locale)) { return null; }
+        if ($locale === '') { $locale = self::__default(); }
+        $r = __intl_loc_keywords($locale);
+        if ($r === false) { __intl_err(U_ILLEGAL_ARGUMENT_ERROR, "$fn(): Error encountered while getting the keyword value for the keyword"); }
+        return $r;
+    }
+    public static function composeLocale(array $subtags): string|false { return self::__compose('Locale::composeLocale', $subtags); }
+    // locale_compose: append_key_value / append_multiple_key_values return
+    // 0 (SUCCESS), -1 (FAILURE: not a string) or 1 (LOC_NOT_FOUND).
+    public static function __kv(&$out, $a, $k) {
+        if (!array_key_exists($k, $a)) { return 1; }
+        if (!is_string($a[$k])) { return -1; }
+        if ($k !== 'language' && $k !== 'grandfathered') { $out .= '_'; }
+        $out .= $a[$k];
+        return 0;
+    }
+    public static function __kvs(&$out, $a, $k, $max) {
+        $vals = [];
+        if (array_key_exists($k, $a)) {
+            if (is_string($a[$k])) { $vals = [$a[$k]]; }
+            elseif (is_array($a[$k])) { $vals = $a[$k]; }
+            else { return -1; }
+        } else {
+            for ($i = 0; $i < $max; $i++) { if (array_key_exists($k . $i, $a)) { $vals[] = $a[$k . $i]; } }
+        }
+        $first = true;
+        foreach ($vals as $v) {
+            if (!is_string($v)) { return -1; }
+            if ($first && $k === 'private') { $out .= '_x'; }
+            $first = false;
+            $out .= '_' . $v;
+        }
+        return 0;
+    }
     public static function __compose($fn, $subtags) {
         __intl_err(0, '');
-        if (isset($subtags['grandfathered']) && is_string($subtags['grandfathered'])) {
-            return $subtags['grandfathered'];
-        }
-        if (!isset($subtags['language']) || !is_string($subtags['language'])) {
-            throw new ValueError($fn . '(): Argument #1 ($subtags) must contain a "language" key');
-        }
-        $out = $subtags['language'];
-        foreach (['extlang' => 3, 'script' => 1, 'region' => 1, 'variant' => 15, 'private' => 15] as $k => $max) {
-            $vals = [];
-            if (isset($subtags[$k])) {
-                $vals = is_array($subtags[$k]) ? array_values($subtags[$k]) : [$subtags[$k]];
-            } elseif ($max > 1) {
-                for ($i = 0; $i < $max; $i++) {
-                    if (isset($subtags[$k . $i])) { $vals[] = $subtags[$k . $i]; }
-                }
-            }
-            if ($vals !== [] && $k === 'private') { $out .= '_x'; }
-            foreach ($vals as $v) { $out .= '_' . $v; }
+        if ($subtags === []) { return false; }
+        $out = '';
+        $r = self::__kv($out, $subtags, 'grandfathered');
+        if ($r === 0) { return $out; }
+        if ($r !== -1) { $r = self::__kv($out, $subtags, 'language'); }
+        if ($r === 1) { throw new ValueError($fn . '(): Argument #1 ($subtags) must contain a "language" key'); }
+        if ($r === -1 || self::__kvs($out, $subtags, 'extlang', 3) === -1 || self::__kv($out, $subtags, 'script') === -1
+            || self::__kv($out, $subtags, 'region') === -1 || self::__kvs($out, $subtags, 'variant', 15) === -1
+            || self::__kvs($out, $subtags, 'private', 15) === -1) {
+            __intl_err(U_ILLEGAL_ARGUMENT_ERROR, "$fn(): parameter array element is not a string");
+            return false;
         }
         return $out;
     }
-    public static function isRightToLeft(string $locale): bool {
-        __intl_err(0, '');
+    public static function isRightToLeft(string $locale): bool { return self::__rtl('Locale::isRightToLeft', $locale); }
+    public static function __rtl($fn, $locale) {
+        // php 8.5.7 does not reset the intl error here (fixed after 8.5.7).
+        self::__path($fn, 1, 'locale', $locale);
         return __intl_loc_rtl($locale === '' ? self::__default() : $locale);
     }
-    public static function acceptFromHttp(string $header): string|false {
-        __intl_err(0, '');
+    public static function acceptFromHttp(string $header): string|false { return self::__accept('Locale::acceptFromHttp', $header); }
+    public static function __accept($fn, $header) {
+        if (strlen($header) > 157) {
+            foreach (explode(',', $header) as $part) {
+                if (strlen($part) > 157) { __intl_err(U_ILLEGAL_ARGUMENT_ERROR, "$fn(): locale string too long"); return false; }
+            }
+        }
         return __intl_accept($header);
     }
-    // lowercase + '-' → '_' (strToMatch).
+    // strToMatch: lowercase, '-' → '_'.
     public static function __match($s) { return str_replace('-', '_', strtolower($s)); }
-    public static function __cano($s) {
-        $c = __intl_loc_part($s, 0);
-        return $c === false ? $s : $c;
-    }
     // getStrrtokenPos: the separator before the last subtag, skipping back
     // over a singleton ("x", "u"); -1 when nothing is left to strip.
     public static function __cut($s, $pos) {
         for ($i = $pos - 1; $i >= 0; $i--) {
-            if ($s[$i] === '_' || $s[$i] === '-') {
-                $r = ($i >= 2 && ($s[$i - 2] === '_' || $s[$i - 2] === '-')) ? $i - 2 : $i;
+            if (self::__isSep($s[$i]) || $s[$i] === '@') {
+                $r = ($i >= 2 && self::__isSep($s[$i - 2])) ? $i - 2 : $i;
                 return $r < 1 ? -1 : $r;
             }
         }
         return -1;
     }
     public static function lookup(array $languageTag, string $locale, bool $canonicalize = false, ?string $defaultLocale = null): ?string {
+        return self::__lookup('Locale::lookup', $languageTag, $locale, $canonicalize, $defaultLocale);
+    }
+    public static function __lookup($fn, $languageTag, $locale, $canonicalize, $defaultLocale) {
         __intl_err(0, '');
-        if ($locale === '') { $locale = self::__default(); }
-        $tags = [];
+        self::__path($fn, 2, 'locale', $locale);
+        if ($defaultLocale !== null) { self::__path($fn, 4, 'defaultLocale', $defaultLocale); }
+        if ($locale === '') { $locale = $defaultLocale ?? self::__default(); }
+        if (self::__long($fn, $locale)) { return null; }
+        if ($languageTag === []) { return ''; } // 8.5.7: the fallback is ignored here
+        $cur = [];
         foreach ($languageTag as $t) {
-            $t = (string)$t;
-            $tags[] = [self::__match($canonicalize ? self::__cano($t) : $t), $t];
+            if (!is_string($t)) { throw new TypeError("$fn(): Argument #2 (\$locale) must only contain string values"); }
+            self::__path($fn, 2, 'locale', $t);
+            if ($t === '') { __intl_err(U_ILLEGAL_ARGUMENT_ERROR, "$fn(): unable to canonicalize lang_tag"); return $defaultLocale ?? ''; }
+            $cur[] = [self::__match($t), $t];
         }
-        $range = self::__match($canonicalize ? self::__cano($locale) : $locale);
+        if ($canonicalize) {
+            foreach ($cur as $i => $c) {
+                [$r, $v] = self::__icu($c[0], 'canonicalize');
+                if ($r !== 1) { __intl_err(U_ILLEGAL_ARGUMENT_ERROR, "$fn(): unable to canonicalize lang_tag"); return $defaultLocale ?? ''; }
+                $cur[$i][0] = self::__match($v);
+            }
+            [$r, $v] = self::__icu($locale, 'canonicalize');
+            if ($r !== 1) { __intl_err(U_ILLEGAL_ARGUMENT_ERROR, "$fn(): unable to canonicalize loc_range"); return $defaultLocale ?? ''; }
+            $locale = $v;
+        }
+        if ($locale === '') { __intl_err(U_ILLEGAL_ARGUMENT_ERROR, "$fn(): unable to canonicalize lang_tag"); return $defaultLocale ?? ''; }
+        $range = self::__match($locale);
         $pos = strlen($range);
         while ($pos > 0) {
-            foreach ($tags as [$m, $orig]) {
+            foreach ($cur as [$m, $orig]) {
                 if (strlen($m) === $pos && strncmp($range, $m, $pos) === 0) {
-                    return $canonicalize ? $m : $orig;
+                    $res = $canonicalize ? $m : $orig;
+                    return $res === '' ? ($defaultLocale ?? '') : $res;
                 }
             }
             $pos = self::__cut($range, $pos);
@@ -597,39 +708,57 @@ class Locale {
         return $defaultLocale ?? '';
     }
     public static function filterMatches(string $languageTag, string $locale, bool $canonicalize = false): ?bool {
+        return self::__filter('Locale::filterMatches', $languageTag, $locale, $canonicalize);
+    }
+    public static function __filter($fn, $languageTag, $locale, $canonicalize) {
         __intl_err(0, '');
+        self::__path($fn, 1, 'languageTag', $languageTag);
+        self::__path($fn, 2, 'locale', $locale);
         if ($locale === '') { $locale = self::__default(); }
         if ($locale === '*') { return true; }
-        $tag = self::__match($canonicalize ? self::__cano($languageTag) : $languageTag);
-        $range = self::__match($canonicalize ? self::__cano($locale) : $locale);
-        if ($range === '' || strncmp($tag, $range, strlen($range)) !== 0) { return false; }
-        $next = substr($tag, strlen($range), 1);
-        return $next === '' || $next === '_' || $next === '@' || $next === ';';
+        if (self::__long($fn, $locale) || self::__long($fn, $languageTag)) { return null; }
+        $range = $locale;
+        $tag = $languageTag;
+        if ($canonicalize) {
+            [$r, $range] = self::__icu($locale, 'canonicalize');
+            if ($r <= 0) { __intl_err(0, "$fn(): unable to canonicalize loc_range"); return false; }
+            [$r, $tag] = self::__icu($languageTag, 'canonicalize');
+            if ($r <= 0) { __intl_err(0, "$fn(): unable to canonicalize lang_tag"); return false; }
+        }
+        if ($tag === '' || $range === '') { return false; }
+        $tag = self::__match($tag);
+        $range = self::__match($range);
+        if (strncmp($tag, $range, strlen($range)) !== 0) { return false; }
+        $c = substr($tag, strlen($range), 1);
+        return $c === '' || $c === '_' || ($canonicalize && $c === '@');
     }
 }
 
 function locale_get_default(): string { return Locale::getDefault(); }
-function locale_set_default(string $locale): bool { return Locale::setDefault($locale); }
-function locale_canonicalize(string $locale): ?string { return Locale::canonicalize($locale); }
-function locale_get_primary_language(string $locale): ?string { return Locale::getPrimaryLanguage($locale); }
-function locale_get_script(string $locale): ?string { return Locale::getScript($locale); }
-function locale_get_region(string $locale): ?string { return Locale::getRegion($locale); }
-function locale_get_display_name(string $locale, ?string $displayLocale = null): string|false { return Locale::getDisplayName($locale, $displayLocale); }
-function locale_get_display_language(string $locale, ?string $displayLocale = null): string|false { return Locale::getDisplayLanguage($locale, $displayLocale); }
-function locale_get_display_script(string $locale, ?string $displayLocale = null): string|false { return Locale::getDisplayScript($locale, $displayLocale); }
-function locale_get_display_region(string $locale, ?string $displayLocale = null): string|false { return Locale::getDisplayRegion($locale, $displayLocale); }
-function locale_get_display_variant(string $locale, ?string $displayLocale = null): string|false { return Locale::getDisplayVariant($locale, $displayLocale); }
-function locale_parse(string $locale): ?array { return Locale::parseLocale($locale); }
-function locale_get_all_variants(string $locale): ?array { return Locale::getAllVariants($locale); }
-function locale_get_keywords(string $locale): array|false|null { return Locale::getKeywords($locale); }
+function locale_set_default(string $locale): bool {
+    Locale::__path('locale_set_default', 1, 'locale', $locale);
+    return Locale::setDefault($locale);
+}
+function locale_canonicalize(string $locale): ?string { return Locale::__part('locale_canonicalize', $locale, 'canonicalize'); }
+function locale_get_primary_language(string $locale): ?string { return Locale::__part('locale_get_primary_language', $locale, 'language'); }
+function locale_get_script(string $locale): ?string { return Locale::__part('locale_get_script', $locale, 'script'); }
+function locale_get_region(string $locale): ?string { return Locale::__part('locale_get_region', $locale, 'region'); }
+function locale_get_display_name(string $locale, ?string $displayLocale = null): string|false { return Locale::__disp('locale_get_display_name', $locale, $displayLocale, 'name'); }
+function locale_get_display_language(string $locale, ?string $displayLocale = null): string|false { return Locale::__disp('locale_get_display_language', $locale, $displayLocale, 'language'); }
+function locale_get_display_script(string $locale, ?string $displayLocale = null): string|false { return Locale::__disp('locale_get_display_script', $locale, $displayLocale, 'script'); }
+function locale_get_display_region(string $locale, ?string $displayLocale = null): string|false { return Locale::__disp('locale_get_display_region', $locale, $displayLocale, 'region'); }
+function locale_get_display_variant(string $locale, ?string $displayLocale = null): string|false { return Locale::__disp('locale_get_display_variant', $locale, $displayLocale, 'variant'); }
+function locale_parse(string $locale): ?array { return Locale::__parse('locale_parse', $locale); }
+function locale_get_all_variants(string $locale): ?array { return Locale::__variants('locale_get_all_variants', $locale); }
+function locale_get_keywords(string $locale): array|false|null { return Locale::__keywords('locale_get_keywords', $locale); }
 function locale_compose(array $subtags): string|false { return Locale::__compose('locale_compose', $subtags); }
-function locale_is_right_to_left(string $locale): bool { return Locale::isRightToLeft($locale); }
-function locale_accept_from_http(string $header): string|false { return Locale::acceptFromHttp($header); }
+function locale_is_right_to_left(string $locale): bool { return Locale::__rtl('locale_is_right_to_left', $locale); }
+function locale_accept_from_http(string $header): string|false { return Locale::__accept('locale_accept_from_http', $header); }
 function locale_lookup(array $languageTag, string $locale, bool $canonicalize = false, ?string $defaultLocale = null): ?string {
-    return Locale::lookup($languageTag, $locale, $canonicalize, $defaultLocale);
+    return Locale::__lookup('locale_lookup', $languageTag, $locale, $canonicalize, $defaultLocale);
 }
 function locale_filter_matches(string $languageTag, string $locale, bool $canonicalize = false): ?bool {
-    return Locale::filterMatches($languageTag, $locale, $canonicalize);
+    return Locale::__filter('locale_filter_matches', $languageTag, $locale, $canonicalize);
 }
 
 // Transliterator: public readonly $id like ext/intl, so the native handle and
@@ -2955,23 +3084,24 @@ function normalizer_is_normalized(string $string, int $form = Normalizer::FORM_C
 function normalizer_get_raw_decomposition(string $string, int $form = Normalizer::FORM_C): ?string { return Normalizer::__raw('normalizer_get_raw_decomposition', $string, $form); }
 
 // php_intl_idn_handoff / php_intl_idn_to_46 (UTS #46 on ICU's uidna).
-function __idn_handoff($fn, $domain, $flags, $variant, &$info, $ascii) {
+function __idn_handoff($fn, $domain, $flags, $variant, &$info, $ascii, $withInfo) {
     __intl_err(0, '');
+    if ($domain === '') { throw new ValueError($fn . '(): Argument #1 ($domain) must not be empty'); }
     if ($variant !== INTL_IDNA_VARIANT_UTS46) {
         throw new ValueError($fn . '(): Argument #2 ($flags) must be INTL_IDNA_VARIANT_UTS46');
     }
-    if ($domain === '') { throw new ValueError($fn . '(): Argument #1 ($domain) must not be empty'); }
+    if ($withInfo) { $info = []; } // zend_try_array_init before the conversion
     $r = __idn($domain, $flags, $ascii);
     if ($r === null) { return false; }
     if ($r === false) { __intl_err(__intl_status(), $fn . '(): failed to convert name'); return false; }
-    if (func_num_args() > 4) {
+    if ($withInfo) {
         $info = ['result' => $r[0], 'isTransitionalDifferent' => $r[1], 'errors' => $r[2]];
     }
     return $r[2] === 0 ? $r[0] : false;
 }
 function idn_to_ascii(string $domain, int $flags = IDNA_DEFAULT, int $variant = INTL_IDNA_VARIANT_UTS46, &$idna_info = null): string|false {
-    return __idn_handoff('idn_to_ascii', $domain, $flags, $variant, $idna_info, true);
+    return __idn_handoff('idn_to_ascii', $domain, $flags, $variant, $idna_info, true, func_num_args() > 3);
 }
 function idn_to_utf8(string $domain, int $flags = IDNA_DEFAULT, int $variant = INTL_IDNA_VARIANT_UTS46, &$idna_info = null): string|false {
-    return __idn_handoff('idn_to_utf8', $domain, $flags, $variant, $idna_info, false);
+    return __idn_handoff('idn_to_utf8', $domain, $flags, $variant, $idna_info, false, func_num_args() > 3);
 }
