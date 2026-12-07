@@ -125,6 +125,16 @@ const CORPUS: &[&str] = &[
     var_dump(K::A, K::C, I::X); $k = 'K'; var_dump($k::A, constant('K::A'), defined('K::A'));
     $r = new ReflectionClassConstant('K', 'A'); var_dump($r->isDeprecated(), $r->getValue());
     echo DateTime::RFC7231, "\n"; var_dump((new ReflectionClassConstant('DateTimeInterface', 'RFC7231'))->isDeprecated());"#,
+    // Reflection objects show only php's props (name/class): the prelude's `__` slots stay hidden everywhere
+    r#"function f(int $a = 1, string ...$r): ?int { return 1; }
+$rf = new ReflectionFunction('f'); $p = $rf->getParameters()[0];
+print_r($rf); echo "\n"; var_export($rf); echo "\n"; var_dump($p, $p->getType(), (new ReflectionClass('ArrayObject'))->getMethod('count'));
+var_dump((array)$p, get_object_vars($p->getType())); echo json_encode([$p, $rf->getReturnType()]), "\n";
+foreach ($rf as $k => $v) echo "it $k\n";
+print_r(new ReflectionClassConstant("DateTimeInterface", "ATOM")); echo "\n";
+$r = new ReflectionFunction('strlen'); var_dump($r); var_dump((array)$r); echo json_encode($r), "\n"; var_dump(get_object_vars($r));
+$m = new ReflectionMethod('ArrayObject', 'count'); var_dump($m);
+var_dump(new ReflectionClass('ArrayObject'), new ReflectionProperty('Exception', 'message'));"#,
 ];
 
 fn oracle_path() -> Option<String> {

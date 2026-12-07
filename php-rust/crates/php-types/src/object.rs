@@ -549,6 +549,14 @@ pub fn hidden_prop_owner(key: &[u8]) -> Option<&[u8]> {
     (tr || is_opaque_handle_class(cls)).then_some(cls)
 }
 
+/// A prelude-internal property slot: a hidden private one ([`hidden_prop_owner`])
+/// or a plain `__` slot of the Reflection classes (ReflectionFunction's `__info`…),
+/// which php's C objects don't have, so no dump/cast/encode shows it.
+pub fn is_internal_slot(class: &[u8], key: &[u8]) -> bool {
+    hidden_prop_owner(key).is_some()
+        || (key.starts_with(b"__") && class.len() >= 10 && class[..10].eq_ignore_ascii_case(b"reflection"))
+}
+
 pub fn is_unserializable_handle_class(name: &[u8]) -> bool {
     is_opaque_handle_class(name) || name.eq_ignore_ascii_case(b"transliterator")
 }

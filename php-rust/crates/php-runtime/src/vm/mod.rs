@@ -9665,6 +9665,7 @@ impl<'m> Vm<'m> {
                 }
             }
         }
+        order.retain(|n| !php_types::is_internal_slot(&self.classes[cid].name, n));
         let b = o.borrow();
         let mut out: Vec<(Box<[u8]>, PropIterEntry)> = Vec::new();
         for name in &order {
@@ -9782,6 +9783,7 @@ impl<'m> Vm<'m> {
             }
         }
         let mut arr = PhpArray::new();
+        order.retain(|n| !php_types::is_internal_slot(&self.classes[cid].name, n));
         for name in &order {
             // The scope's view of the declared name: its resolved slot, a plain
             // dynamic slot (a parent's private is invisible here), or denied.
@@ -18736,7 +18738,7 @@ fn apply_cast(kind: CastKind, a: &Zval, d: &mut Diags) -> Zval {
                 let mut arr = PhpArray::new();
                 // An opaque handle class (GdImage, NumberFormatter) casts to [].
                 let opaque = is_opaque_handle_class(ob.class_name.as_bytes());
-                for (key, val) in ob.props.iter().filter(|(k, _)| !opaque && php_types::hidden_prop_owner(k).is_none()) {
+                for (key, val) in ob.props.iter().filter(|(k, _)| !opaque && !php_types::is_internal_slot(ob.class_name.as_bytes(), k)) {
                     // An uninitialized typed property is absent from the cast.
                     if matches!(val, Zval::Undef) {
                         continue;

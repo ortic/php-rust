@@ -18,8 +18,8 @@ pub(crate) fn var_dump(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
 /// ext/pdo's classes are C structs with no visible instance props: the prelude
 /// keeps their state in private `__…` slots, which debug dumps must hide (the
 /// oracle shows `object(PDO)#1 (0) {}`, and only `queryString` on a statement).
-pub(crate) fn pdo_hidden_prop(key: &[u8]) -> bool {
-    php_types::hidden_prop_owner(key).is_some()
+pub(crate) fn pdo_hidden_prop(class: &[u8], key: &[u8]) -> bool {
+    php_types::is_internal_slot(class, key)
         || key.starts_with(b"\0PDO\0__")
         || key.starts_with(b"\0PDOStatement\0__")
         || key.starts_with(b"\0PDORow\0__")
@@ -349,11 +349,11 @@ pub(crate) fn dump(
             let count = obj
                 .props
                 .iter()
-                .filter(|(k, v)| !matches!(v, Zval::Undef) && !pdo_hidden_prop(k))
+                .filter(|(k, v)| !matches!(v, Zval::Undef) && !pdo_hidden_prop(obj.class_name.as_bytes(), k))
                 .count();
             out.extend_from_slice(format!(")#{} ({}) {{\n", obj.id, count).as_bytes());
             for (k, val) in obj.props.iter() {
-                if pdo_hidden_prop(k) {
+                if pdo_hidden_prop(obj.class_name.as_bytes(), k) {
                     continue;
                 }
                 let (disp, vis) = php_types::unmangle_prop_key(k, &obj.info);
@@ -538,7 +538,7 @@ pub(crate) fn export_into(out: &mut Vec<u8>, v: &Zval, level: usize, seen: &mut 
             // (a private property is exported under its plain, unmangled name).
             // An opaque handle class (GdImage) exports none at all.
             if !php_types::is_opaque_handle_class(obj.class_name.as_bytes()) {
-                for (k, val) in obj.props.iter().filter(|(k, _)| php_types::hidden_prop_owner(k).is_none()) {
+                for (k, val) in obj.props.iter().filter(|(k, _)| !php_types::is_internal_slot(obj.class_name.as_bytes(), k)) {
                     let (disp, _) = php_types::unmangle_prop_key(k, &obj.info);
                     spaces(out, level + 2);
                     export_str(out, disp);
@@ -737,7 +737,7 @@ pub(crate) fn print_r_into(out: &mut Vec<u8>, v: &Zval, indent: usize, ctx: &mut
             }
             let opaque = php_types::is_opaque_handle_class(obj.class_name.as_bytes());
             for (k, val) in obj.props.iter() {
-                if pdo_hidden_prop(k) || opaque {
+                if pdo_hidden_prop(obj.class_name.as_bytes(), k) || opaque {
                     continue;
                 }
                 let (disp, vis) = php_types::unmangle_prop_key(k, &obj.info);
