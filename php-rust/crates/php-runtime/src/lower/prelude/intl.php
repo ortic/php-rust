@@ -1448,8 +1448,15 @@ class IntlChar {
     const HST_TRAILING_JAMO = 3; const HST_LV_SYLLABLE = 4; const HST_LVT_SYLLABLE = 5; const HST_COUNT = 6; const FOLD_CASE_DEFAULT = 0;
     const FOLD_CASE_EXCLUDE_SPECIAL_I = 1;
 
+    // convert_cp's failure goes through intl_error_set_custom_msg, so
+    // intl.error_level / intl.use_exceptions apply to it as well.
+    public static function __cp($fn, $codepoint) {
+        $c = __ichar_cp($fn, $codepoint);
+        if ($c === null) { [$code, $msg] = __intl_err_get(); __intl_err($code, $msg); }
+        return $c;
+    }
     public static function __op($fn, $op, $codepoint, $arg) {
-        $c = __ichar_cp('IntlChar::' . $fn, $codepoint);
+        $c = self::__cp('IntlChar::' . $fn, $codepoint);
         if ($c === null) { return null; }
         $r = __ichar($op, $c, $arg);
         // The case/mirror mappings answer in the argument's form.
@@ -1490,7 +1497,11 @@ class IntlChar {
     public static function getBlockCode(int|string $codepoint): ?int { return self::__op('getBlockCode', 44, $codepoint, 0); }
     public static function getCombiningClass(int|string $codepoint): ?int { return self::__op('getCombiningClass', 45, $codepoint, 0); }
     public static function getIntPropertyValue(int|string $codepoint, int $property): ?int { return self::__op('getIntPropertyValue', 46, $codepoint, $property); }
-    public static function digit(int|string $codepoint, int $base = 10): int|false|null { return self::__op('digit', 47, $codepoint, $base); }
+    public static function digit(int|string $codepoint, int $base = 10): int|false|null {
+        $r = self::__op('digit', 47, $codepoint, $base);
+        if ($r === false) { __intl_err(U_ILLEGAL_ARGUMENT_ERROR, 'IntlChar::digit(): Invalid digit'); }
+        return $r;
+    }
     public static function tolower(int|string $codepoint): string|int|null { return self::__op('tolower', 50, $codepoint, 0); }
     public static function toupper(int|string $codepoint): string|int|null { return self::__op('toupper', 51, $codepoint, 0); }
     public static function totitle(int|string $codepoint): string|int|null { return self::__op('totitle', 52, $codepoint, 0); }
@@ -1502,14 +1513,19 @@ class IntlChar {
         if ($r === false) { __intl_err(U_ILLEGAL_ARGUMENT_ERROR, 'IntlChar::charName(): Failure getting character name'); return null; }
         return $r;
     }
-    public static function getFC_NFKC_Closure(int|string $codepoint): ?string { return self::__op('getFC_NFKC_Closure', 61, $codepoint, 0); }
+    public static function getFC_NFKC_Closure(int|string $codepoint): ?string {
+        $r = self::__op('getFC_NFKC_Closure', 61, $codepoint, 0);
+        // INTL_CHECK_STATUS after a non-empty closure: the code drops to zero.
+        if ($r !== null && $r !== '') { __intl_err_raw(0, null); }
+        return $r;
+    }
     public static function getNumericValue(int|string $codepoint): ?float { return self::__op('getNumericValue', 62, $codepoint, 0); }
     public static function charAge(int|string $codepoint): ?array { return self::__op('charAge', 63, $codepoint, 0); }
     public static function chr(int|string $codepoint): ?string {
-        $c = __ichar_cp('IntlChar::chr', $codepoint);
+        $c = self::__cp('IntlChar::chr', $codepoint);
         return $c === null ? null : __ichar_chr($c);
     }
-    public static function ord(int|string $character): ?int { return __ichar_cp('IntlChar::ord', $character); }
+    public static function ord(int|string $character): ?int { return self::__cp('IntlChar::ord', $character); }
     public static function charFromName(string $name, int $type = IntlChar::UNICODE_CHAR_NAME): ?int {
         return __ichar_from_name($name, $type);
     }
@@ -1518,19 +1534,23 @@ class IntlChar {
     public static function getIntPropertyMinValue(int $property): int { return __ichar_prop(2, $property, 0, 0, ''); }
     public static function getPropertyEnum(string $alias): int { return __ichar_prop(3, 0, 0, 0, $alias); }
     public static function getPropertyName(int $property, int $type = IntlChar::LONG_PROPERTY_NAME): string|false {
-        return __ichar_prop(4, $property, $type, 0, '');
+        $r = __ichar_prop(4, $property, $type, 0, '');
+        if ($r === false) { __intl_err(U_ILLEGAL_ARGUMENT_ERROR, 'IntlChar::getPropertyName(): Failed to get property name'); }
+        return $r;
     }
     public static function getPropertyValueEnum(int $property, string $name): int { return __ichar_prop(5, $property, 0, 0, $name); }
     public static function getPropertyValueName(int $property, int $value, int $type = IntlChar::LONG_PROPERTY_NAME): string|false {
-        return __ichar_prop(6, $property, $value, $type, '');
+        $r = __ichar_prop(6, $property, $value, $type, '');
+        if ($r === false) { __intl_err(U_ILLEGAL_ARGUMENT_ERROR, 'IntlChar::getPropertyValueName(): Failed to get property name'); }
+        return $r;
     }
     public static function getUnicodeVersion(): array { return __ichar_version(); }
     public static function enumCharTypes(callable $callback): void {
         foreach (__ichar_types() as [$s, $l, $t]) { $callback($s, $l, $t); }
     }
     public static function enumCharNames(int|string $start, int|string $end, callable $callback, int $type = IntlChar::UNICODE_CHAR_NAME): bool {
-        $s = __ichar_cp('IntlChar::enumCharNames', $start);
-        $e = $s === null ? null : __ichar_cp('IntlChar::enumCharNames', $end);
+        $s = self::__cp('IntlChar::enumCharNames', $start);
+        $e = $s === null ? null : self::__cp('IntlChar::enumCharNames', $end);
         if ($e === null) { return false; }
         for ($c = $s; $c < $e; $c++) {
             $n = __ichar(60, $c, $type);

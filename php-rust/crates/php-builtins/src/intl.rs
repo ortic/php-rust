@@ -712,12 +712,16 @@ pub fn ichar_prop(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
     let name = arg_bytes(args, ctx, 4);
     Ok(icuio::uchar_prop(op, a, b, c, &name).map_or(Zval::Bool(false), uchar_zval))
 }
-/// `__ichar_from_name($name, $choice)` → int | null (code-only error).
+/// `__ichar_from_name($name, $choice)` → int | null; sets only the code
+/// (INTL_CHECK_STATUS_OR_NULL with a NULL message), zero on success.
 pub fn ichar_from_name(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
     let name = arg_bytes(args, ctx, 0);
     let choice = arg_long(args, ctx, 1) as i32;
     Ok(match icuio::char_from_name(&name, choice) {
-        Ok(c) => Zval::Long(c as i64),
+        Ok(c) => {
+            ERROR.with(|e| e.borrow_mut().0 = 0);
+            Zval::Long(c as i64)
+        }
         Err(st) => {
             ERROR.with(|e| e.borrow_mut().0 = st as i64);
             Zval::Null

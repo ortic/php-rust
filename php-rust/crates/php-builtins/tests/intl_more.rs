@@ -147,3 +147,31 @@ foreach ($calls as $i => $c) {
 14 TypeError 0 U_ZERO_ERROR
 "#);
 }
+
+#[test]
+fn intlchar_error_state() {
+    // IntlChar methods never reset the global error up front: digit() and the
+    // property-name lookups set a message, charFromName()/getFC_NFKC_Closure()
+    // only (re)set the code, and convert_cp failures honour use_exceptions.
+    let out = run(r#"
+function e($v) { echo json_encode($v), " ", intl_get_error_code(), " ", intl_get_error_message(), "\n"; }
+e(IntlChar::digit("a", 1)); e(IntlChar::forDigit(3)); e(IntlChar::getPropertyName(9999)); e(IntlChar::getPropertyValueName(IntlChar::PROPERTY_BLOCK, 99999));
+e(IntlChar::charFromName("NOPE")); e(IntlChar::charFromName("LATIN CAPITAL LETTER A")); e(IntlChar::getFC_NFKC_Closure("x")); e(IntlChar::getFC_NFKC_Closure("\u{2121}"));
+ini_set("intl.use_exceptions", 1);
+foreach ([fn() => IntlChar::isalpha("xyz"), fn() => IntlChar::digit("z"), fn() => IntlChar::charFromName("NOPE")] as $c) { try { var_dump($c()); } catch (IntlException $x) { echo $x->getMessage(), "\n"; } }
+"#);
+    assert_eq!(
+        out,
+        "false 1 IntlChar::digit(): Invalid digit: U_ILLEGAL_ARGUMENT_ERROR\n\
+         51 1 IntlChar::digit(): Invalid digit: U_ILLEGAL_ARGUMENT_ERROR\n\
+         false 1 IntlChar::getPropertyName(): Failed to get property name: U_ILLEGAL_ARGUMENT_ERROR\n\
+         false 1 IntlChar::getPropertyValueName(): Failed to get property name: U_ILLEGAL_ARGUMENT_ERROR\n\
+         null 12 IntlChar::getPropertyValueName(): Failed to get property name: U_ILLEGAL_CHAR_FOUND\n\
+         65 0 IntlChar::getPropertyValueName(): Failed to get property name: U_ZERO_ERROR\n\
+         \"\" 0 IntlChar::getPropertyValueName(): Failed to get property name: U_ZERO_ERROR\n\
+         \"tel\" 0 IntlChar::getPropertyValueName(): Failed to get property name: U_ZERO_ERROR\n\
+         IntlChar::isalpha(): Passing a UTF-8 character for codepoint requires a string which is exactly one UTF-8 codepoint long.\n\
+         IntlChar::digit(): Invalid digit\n\
+         NULL\n"
+    );
+}
