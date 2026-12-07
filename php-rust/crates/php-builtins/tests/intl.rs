@@ -1898,3 +1898,28 @@ try { new IntlDateFormatter('en', IntlDateFormatter::PATTERN, 0, 'UTC'); } catch
 "#);
     assert_eq!(out, "IntlDateFormatter::__construct(): datefmt_create: time format must be IntlDateFormatter::PATTERN if date format is IntlDateFormatter::PATTERN\n");
 }
+
+#[test]
+fn mb_title_loop_and_wide_encodings() {
+    // php_unicode.c's title loop (case-ignorable marks keep the word, final
+    // sigma, substitute for bad bytes); glibc iconv BOM/byte-order rules and
+    // mbstring's BOM-aware generic UTF-16/UTF-32 and BMP-only UCS-2.
+    let out = run(r#"
+echo mb_convert_case("e\u{0301}clair o'neil ΣΑΣ ΟΔΟΣ ab1c", MB_CASE_TITLE), '|', mb_convert_case("İstanbul", MB_CASE_TITLE_SIMPLE), '|', mb_convert_case("ab\xFFcd", MB_CASE_TITLE), "\n";
+foreach (['UTF-16', 'UTF-32', 'UCS-2', 'UCS-4', 'UTF-32LE'] as $e) echo $e, ' ', bin2hex(iconv('UTF-8', $e, 'aé')), ' ', bin2hex(mb_convert_encoding('a😀', $e, 'UTF-8')), "\n";
+echo bin2hex(iconv('UTF-32', 'UTF-8', "\xff\xfe\x00\x00\x61\x00\x00\x00")), ' ', bin2hex(mb_convert_encoding("\x00\x00\xfe\xff\x00\x00\x00\x61", 'UTF-8', 'UTF-32')), ' ', bin2hex(mb_convert_encoding("\xff\xfe\x61\x00", 'UTF-8', 'UTF-16')), ' ', bin2hex(mb_convert_encoding("\x00\x00\xD8\x00", 'UTF-8', 'UTF-32BE')), "\n";
+var_dump(@iconv('UTF-32', 'UTF-8', "\x00\x00\x00\x61"), mb_check_encoding("\x00\x11\x00\x00", 'UTF-32BE'));
+echo bin2hex(mb_convert_encoding('a😀é', 'UCS-2LE', 'UTF-8')), ' ', mb_convert_encoding("\x00\x61\x00\xe9", 'UTF-8', 'UCS-2'), "\n";
+"#);
+    assert_eq!(out, r#"Éclair O'neil Σας Οδος Ab1C|İstanbul|Ab?cd
+UTF-16 fffe6100e900 0061d83dde00
+UTF-32 fffe000061000000e9000000 000000610001f600
+UCS-2 6100e900 0061003f
+UCS-4 00000061000000e9 000000610001f600
+UTF-32LE 61000000e9000000 6100000000f60100
+61 61 61 3f
+bool(false)
+bool(false)
+61003f00e900 aé
+"#);
+}

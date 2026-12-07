@@ -2500,7 +2500,8 @@ impl<'m> super::Vm<'m> {
                     // re-yielded verbatim, so honour them like an array's).
                     let pairs: Vec<(Key, Zval)> = match src.deref_clone() {
                         Zval::Array(s) => {
-                            s.iter().map(|(k, v)| (k.clone(), v.deref_clone())).collect()
+                            // ZEND_ADD_ARRAY_UNPACK keeps a shared reference (refcount > 1).
+                            s.iter().map(|(k, v)| (k.clone(), match v { Zval::Ref(rc) if Rc::strong_count(rc) > 1 => v.clone(), _ => v.deref_clone() })).collect()
                         }
                         Zval::Generator(rc) => {
                             let mut out = Vec::new();

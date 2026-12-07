@@ -11,7 +11,7 @@
 
 use regex::RegexBuilder;
 mod clamp;
-mod offset;
+mod offset; mod no_capture;
 mod syntax;
 pub use offset::{latin1_view_offset, start_offset};
 use syntax::{opens_capture, parse_call, x_class_literals};
@@ -911,6 +911,8 @@ pub fn compile(pattern: &[u8]) -> Option<Engine> {
         Some(rw) => std::borrow::Cow::Owned(rw),
         None => body,
     };
+    // PCRE2 no-auto-capture (`/n`, `(?n)`): plain groups stop capturing.
+    let body: std::borrow::Cow<str> = no_capture::rewrite(&body, flags.contains(&b'n'), flags.contains(&b'x')).map_or(body, std::borrow::Cow::Owned);
     let anchored = flags.contains(&b'A');
     let wrap = |e: Engine| {
         let e = if anchored { Engine::Anchored(Box::new(e)) } else { e };

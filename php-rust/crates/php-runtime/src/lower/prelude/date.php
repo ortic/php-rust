@@ -216,9 +216,11 @@ class DateTime implements DateTimeInterface {
         $this->__ts = __tz_wall_ts($this->__tz, gmmktime((int)gmdate('G', $w), (int)gmdate('i', $w), (int)gmdate('s', $w), $month, $day, $year));
         return $this;
     }
-    public function setTime($hour, $minute, $second = 0) {
+    public function setTime($hour, $minute, $second = 0, $microsecond = 0) {
         $w = $this->__ts + $this->getOffset();
-        $this->__ts = __tz_wall_ts($this->__tz, gmmktime($hour, $minute, $second, (int)gmdate('n', $w), (int)gmdate('j', $w), (int)gmdate('Y', $w)));
+        $carry = (int)floor($microsecond / 1000000); // timelib carries overflow into seconds
+        $this->__ts = __tz_wall_ts($this->__tz, gmmktime($hour, $minute, $second + $carry, (int)gmdate('n', $w), (int)gmdate('j', $w), (int)gmdate('Y', $w)));
+        $this->__us = $microsecond - $carry * 1000000;
         return $this;
     }
     public static function createFromFormat($format, $datetime, $timezone = null) {

@@ -8,6 +8,24 @@ icu_extern! {
     fn ucasemap_close(csm: *mut c_void);
     fn ucasemap_utf8ToTitle(csm: *mut c_void, dest: *mut c_char, cap: i32, src: *const c_char, len: i32, st: *mut UErrorCode) -> i32;
     fn u_totitle(c: i32) -> i32;
+    fn u_tolower(c: i32) -> i32;
+    fn u_hasBinaryProperty(c: i32, which: i32) -> i8;
+}
+
+/// UCHAR_CASED / UCHAR_CASE_IGNORABLE (mbstring's php_unicode_is_cased /
+/// php_unicode_is_case_ignorable).
+pub fn cased(c: char) -> bool {
+    // SAFETY: a plain property lookup on a valid code point.
+    unsafe { sys::u_hasBinaryProperty(c as i32, 49) != 0 }
+}
+pub fn case_ignorable(c: char) -> bool {
+    // SAFETY: as above.
+    unsafe { sys::u_hasBinaryProperty(c as i32, 50) != 0 }
+}
+/// The simple (1:1) lowercase mapping.
+pub fn simple_lower(c: char) -> char {
+    // SAFETY: as above.
+    char::from_u32(unsafe { sys::u_tolower(c as i32) } as u32).unwrap_or(c)
 }
 
 /// `U_TITLECASE_WHOLE_STRING`: the source is one word, no break iterator.

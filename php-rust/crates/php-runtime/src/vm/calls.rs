@@ -1283,6 +1283,25 @@ impl<'m> Vm<'m> {
                 // call_user_func('proc_open', …), which RUNS and returns the
                 // resource with the pipes lost) and the call proceeds; the
                 // out-values are discarded.
+                // preg_match / preg_match_all as dynamic callables (nette's
+                // `$function(...$args)` with `&$m` in $args): a reference at
+                // &$matches receives the matches; a plain value warns like
+                // Zend's trampoline and the matches are dropped.
+                if let Some((canon, oi)) = crate::vm::host_builtin_out_param(name)
+                    .filter(|(c, _)| *c == b"preg_match" || *c == b"preg_match_all")
+                {
+                    let cell = match args.get(oi) { Some(Zval::Ref(c)) => Some(Rc::clone(c)), _ => None };
+                    if cell.is_none() && args.len() > oi {
+                        let line = self.cur_line(self.frames.len() - 1);
+                        let msg = format!("{}(): Argument #3 ($matches) must be passed by reference, value given", String::from_utf8_lossy(canon));
+                        self.raise_diagnostic(2, &msg, line)?;
+                    }
+                    let (result, out, _) = self.dispatch_host_builtin_out(canon, args, oi)?;
+                    if let Some(c) = cell { *c.borrow_mut() = out; }
+                    let top = self.frames.len() - 1;
+                    self.frames[top].stack.push(result);
+                    return Ok(());
+                }
                 if let Some((canon, refpos)) = host_builtin_out_dynamic(name) {
                     let line = self.cur_line(self.frames.len() - 1);
                     for &(i, pname) in refpos {
