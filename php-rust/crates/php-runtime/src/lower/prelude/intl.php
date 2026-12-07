@@ -1456,6 +1456,8 @@ class IntlChar {
         return $c;
     }
     public static function __op($fn, $op, $codepoint, $arg) {
+        // Fast path: an in-range int needs no conversion nor error handling.
+        if (is_int($codepoint) && $codepoint >= 0 && $codepoint <= 0x10FFFF) { return __ichar($op, $codepoint, $arg); }
         $c = self::__cp('IntlChar::' . $fn, $codepoint);
         if ($c === null) { return null; }
         $r = __ichar($op, $c, $arg);
