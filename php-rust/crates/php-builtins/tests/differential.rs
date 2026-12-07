@@ -166,6 +166,8 @@ try { h(); } catch (Error $e) { echo get_class($e), ': ', $e->getMessage(), "\n"
     r#"class A { private static $s = [1 => ['x']]; protected static $t = 't'; public static $o = [A::class => 1]; } class B extends A { public static $b = [2, 3]; }
 echo json_encode((new ReflectionProperty('A', 's'))->getValue()), ' ', json_encode((new ReflectionClass('B'))->getStaticProperties()), ' ', json_encode((new ReflectionClass('B'))->getStaticPropertyValue('b')), "\n";
 $r = new ReflectionProperty('A', 's'); $r->setValue(null, [2]); echo json_encode($r->getValue()), "\n";"#,
+    // possessive counted repetition `X{n,m}+` never gives back (not `(?:X{n,m})+`)
+    r#"foreach (['/^\d{1,3}+,/', '/^(?:\d{1,3}+)?,/', '/^\d{1,3}+\d/', '/(?:ab){1,2}+b/', '/^-?(?:\d{1,3}+)?(?:(?:,\d{3})++|\d*+)(?:\.\d*+)?$/'] as $rx) { echo preg_match($rx, '-123456,789.66'), preg_match($rx, '123456,'), preg_match($rx, '1,234.5'), ' '; } echo "\n";"#,
 ];
 
 fn oracle_path() -> Option<String> {

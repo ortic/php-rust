@@ -11,7 +11,7 @@
 
 use regex::RegexBuilder;
 mod clamp;
-mod offset; mod no_capture; mod quant_assert; mod empty_after;
+mod offset; mod no_capture; mod quant_assert; mod possessive_brace; mod empty_after;
 mod syntax;
 pub use offset::{latin1_view_offset, start_offset};
 use syntax::{opens_capture, parse_call, x_class_literals};
@@ -924,6 +924,7 @@ pub fn compile(pattern: &[u8]) -> Option<Engine> {
     } else {
         body
     };
+    let body: std::borrow::Cow<str> = possessive_brace::rewrite(&body).map_or(body, std::borrow::Cow::Owned); // `X{n,m}+`
     let body: std::borrow::Cow<str> = no_capture::rewrite(&body, flags.contains(&b'n'), flags.contains(&b'x')).map_or(body, std::borrow::Cow::Owned);
     let anchored = flags.contains(&b'A');
     let wrap = |e: Engine| {
