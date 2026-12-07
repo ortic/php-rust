@@ -88,6 +88,15 @@ icu_extern! {
     fn uloc_isRightToLeft(loc: *const c_char) -> bool;
     fn uloc_acceptLanguageFromHTTP(out: *mut c_char, cap: i32, res: *mut i32, http: *const c_char, avail: *mut c_void, st: *mut UErrorCode) -> i32;
     fn ures_openAvailableLocales(pkg: *const c_char, st: *mut UErrorCode) -> *mut c_void;
+    fn uloc_addLikelySubtags(loc: *const c_char, out: *mut c_char, cap: i32, st: *mut UErrorCode) -> i32;
+    fn uloc_minimizeSubtags(loc: *const c_char, out: *mut c_char, cap: i32, st: *mut UErrorCode) -> i32;
+    fn ulistfmt_openForType(loc: *const c_char, ty: i32, width: i32, st: *mut UErrorCode) -> *mut c_void;
+    fn ulistfmt_close(f: *mut c_void);
+    fn ulistfmt_format(f: *const c_void, strs: *const *const u16, lens: *const i32, n: i32, out: *mut u16, cap: i32, st: *mut UErrorCode) -> i32;
+    fn udatpg_open(loc: *const c_char, st: *mut UErrorCode) -> *mut c_void;
+    fn udatpg_clone(g: *const c_void, st: *mut UErrorCode) -> *mut c_void;
+    fn udatpg_close(g: *mut c_void);
+    fn udatpg_getBestPattern(g: *mut c_void, sk: *const u16, len: i32, out: *mut u16, cap: i32, st: *mut UErrorCode) -> i32;
     fn ures_open(path: *const c_char, loc: *const c_char, st: *mut UErrorCode) -> *mut c_void;
     fn ures_openDirect(path: *const c_char, loc: *const c_char, st: *mut UErrorCode) -> *mut c_void;
     fn ures_close(r: *mut c_void);
@@ -1816,5 +1825,82 @@ pub fn res_locales(path: Option<&[u8]>) -> Result<Vec<Vec<u8>>, UErrorCode> {
         }
         sys::uenum_close(e);
         st_ok(out, st)
+    }
+}
+
+/// `uloc_addLikelySubtags` (`add`) / `uloc_minimizeSubtags`.
+pub fn locale_likely(locale: &[u8], add: bool) -> Result<Vec<u8>, UErrorCode> {
+    let l = cstr(locale);
+    let mut out = vec![0u8; 157];
+    let mut st = U_ZERO_ERROR;
+    // SAFETY: sized buffer (ULOC_FULLNAME_CAPACITY), valid C string.
+    let n = unsafe {
+        let o = out.as_mut_ptr() as *mut c_char;
+        if add { sys::uloc_addLikelySubtags(l.as_ptr(), o, 156, &mut st) } else { sys::uloc_minimizeSubtags(l.as_ptr(), o, 156, &mut st) }
+    };
+    if st > 0 || n < 0 {
+        return Err(st.max(U_ILLEGAL_ARGUMENT_ERROR));
+    }
+    out.truncate((n as usize).min(156));
+    Ok(out)
+}
+
+/// A `UListFormatter` (IntlListFormatter).
+pub struct ListFmt(*mut c_void);
+
+impl ListFmt {
+    pub fn open(locale: &[u8], ty: i32, width: i32) -> Result<ListFmt, UErrorCode> {
+        let l = cstr(locale);
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: valid C string; the formatter is owned by the result.
+        let f = unsafe { sys::ulistfmt_openForType(l.as_ptr(), ty, width, &mut st) };
+        if st > 0 || f.is_null() { Err(st.max(U_ILLEGAL_ARGUMENT_ERROR)) } else { Ok(ListFmt(f)) }
+    }
+    pub fn format(&self, items: &[Vec<u16>]) -> Result<Vec<u8>, UErrorCode> {
+        let ptrs: Vec<*const u16> = items.iter().map(|i| i.as_ptr()).collect();
+        let lens: Vec<i32> = items.iter().map(|i| i.len() as i32).collect();
+        let f = self.0;
+        // SAFETY: live formatter; the item buffers outlive the call.
+        fill_u16(|out, cap, st| unsafe { sys::ulistfmt_format(f, ptrs.as_ptr(), lens.as_ptr(), items.len() as i32, out, cap, st) })
+            .map(|u| from_u16(&u))
+    }
+}
+
+impl Drop for ListFmt {
+    fn drop(&mut self) {
+        // SAFETY: owned, closed once.
+        unsafe { sys::ulistfmt_close(self.0) }
+    }
+}
+
+/// A `UDateTimePatternGenerator` (IntlDatePatternGenerator).
+pub struct PatGen(*mut c_void);
+
+impl PatGen {
+    pub fn open(locale: &[u8]) -> Result<PatGen, UErrorCode> {
+        let l = cstr(locale);
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: valid C string; owned by the result.
+        let g = unsafe { sys::udatpg_open(l.as_ptr(), &mut st) };
+        if st > 0 || g.is_null() { Err(st.max(U_ILLEGAL_ARGUMENT_ERROR)) } else { Ok(PatGen(g)) }
+    }
+    pub fn try_clone(&self) -> Result<PatGen, UErrorCode> {
+        let mut st = U_ZERO_ERROR;
+        // SAFETY: live generator.
+        let g = unsafe { sys::udatpg_clone(self.0, &mut st) };
+        if st > 0 || g.is_null() { Err(st.max(U_ILLEGAL_ARGUMENT_ERROR)) } else { Ok(PatGen(g)) }
+    }
+    pub fn best(&mut self, skeleton: &[u16]) -> Result<Vec<u8>, UErrorCode> {
+        let g = self.0;
+        // SAFETY: live generator, sized buffer.
+        fill_u16(|out, cap, st| unsafe { sys::udatpg_getBestPattern(g, skeleton.as_ptr(), skeleton.len() as i32, out, cap, st) })
+            .map(|u| from_u16(&u))
+    }
+}
+
+impl Drop for PatGen {
+    fn drop(&mut self) {
+        // SAFETY: owned, closed once.
+        unsafe { sys::udatpg_close(self.0) }
     }
 }

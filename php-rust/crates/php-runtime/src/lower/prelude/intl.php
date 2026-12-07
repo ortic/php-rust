@@ -423,6 +423,15 @@ class Locale {
         $l = ini_get('intl.default_locale');
         return ($l === false || $l === '') ? __intl_locale_default() : $l;
     }
+    public static function addLikelySubtags(string $locale): string|false { return self::__likely('Locale::addLikelySubtags', $locale, true); }
+    public static function minimizeSubtags(string $locale): string|false { return self::__likely('Locale::minimizeSubtags', $locale, false); }
+    public static function __likely($fn, $locale, $add) {
+        __intl_err(0, '');
+        if ($locale === '') { $locale = self::__default(); }
+        $r = strlen($locale) > INTL_MAX_LOCALE_LEN ? false : __intl_misc(0, 0, $locale, $add);
+        if ($r === false) { __intl_err(U_ILLEGAL_ARGUMENT_ERROR, $fn . '(): invalid locale'); }
+        return $r;
+    }
     public static function getDefault(): string { __intl_err(0, ''); return self::__default(); }
     public static function setDefault(string $locale): bool {
         __intl_err(0, '');
@@ -2501,3 +2510,91 @@ function resourcebundle_count(ResourceBundle $bundle): int { return $bundle->cou
 function resourcebundle_locales(string $bundle): array|false { return ResourceBundle::__locales('resourcebundle_locales', $bundle); }
 function resourcebundle_get_error_code(ResourceBundle $bundle): int { return $bundle->getErrorCode(); }
 function resourcebundle_get_error_message(ResourceBundle $bundle): string { return $bundle->getErrorMessage(); }
+
+class IntlListFormatter {
+    const TYPE_AND = 0; const TYPE_OR = 1; const TYPE_UNITS = 2;
+    const WIDTH_WIDE = 0; const WIDTH_SHORT = 1; const WIDTH_NARROW = 2;
+    private $__h = 0;
+    private $__ec = 0;
+    private $__em = '';
+    public function __construct(string $locale, int $type = self::TYPE_AND, int $width = self::WIDTH_WIDE) {
+        if (strlen($locale) > INTL_MAX_LOCALE_LEN) {
+            throw new ValueError('IntlListFormatter::__construct(): Argument #1 ($locale) must be less than or equal to ' . INTL_MAX_LOCALE_LEN . ' characters');
+        }
+        if ($type < 0 || $type > 2) {
+            throw new ValueError('IntlListFormatter::__construct(): Argument #2 ($type) must be one of IntlListFormatter::TYPE_AND, IntlListFormatter::TYPE_OR, or IntlListFormatter::TYPE_UNITS');
+        }
+        if ($width < 0 || $width > 2) {
+            throw new ValueError('IntlListFormatter::__construct(): Argument #3 ($width) must be one of IntlListFormatter::WIDTH_WIDE, IntlListFormatter::WIDTH_SHORT, or IntlListFormatter::WIDTH_NARROW');
+        }
+        __intl_err(0, '');
+        $this->__h = __intl_misc(1, 0, $locale === '' ? Locale::__default() : $locale, $type, $width);
+        if ($this->__h === 0) {
+            __intl_err(__intl_status(), 'IntlListFormatter::__construct(): Constructor failed');
+            throw new IntlException('IntlListFormatter::__construct(): Constructor failed');
+        }
+    }
+    public function __destruct() { if ($this->__h !== 0) { __intl_free($this->__h); } }
+    public function format(array $strings): string|false {
+        $this->__ec = 0; $this->__em = ''; __intl_err(0, '');
+        $items = [];
+        foreach ($strings as $v) { $items[] = (string)$v; }
+        $r = __intl_misc(2, $this->__h, $items);
+        if ($r === false) {
+            $this->__ec = __intl_status();
+            $this->__em = 'IntlListFormatter::format(): ' . ($this->__ec === U_INVALID_CHAR_FOUND ? 'Failed to convert string to UTF-16' : 'Failed to format list');
+            __intl_err($this->__ec, $this->__em);
+        }
+        return $r;
+    }
+    public function getErrorCode(): int { return $this->__ec; }
+    public function getErrorMessage(): string {
+        return $this->__em === '' ? intl_error_name($this->__ec) : $this->__em . ': ' . intl_error_name($this->__ec);
+    }
+}
+
+class IntlDatePatternGenerator {
+    private $__h = 0;
+    private static $__quiet = null;
+    public function __construct(?string $locale = null) {
+        $fn = self::$__quiet ?? 'IntlDatePatternGenerator::__construct';
+        $quiet = self::$__quiet !== null;
+        self::$__quiet = null;
+        __intl_err(0, '');
+        $locale = ($locale === null || $locale === '') ? Locale::__default() : $locale;
+        $msg = null;
+        if (strlen($locale) > INTL_MAX_LOCALE_LEN) {
+            $msg = 'Locale string too long, should be no longer than ' . INTL_MAX_LOCALE_LEN . ' characters'; $code = U_ILLEGAL_ARGUMENT_ERROR;
+        } else {
+            $this->__h = __intl_misc(3, 0, $locale);
+            if ($this->__h === 0) { $msg = 'Error creating DateTimePatternGenerator'; $code = __intl_status(); }
+        }
+        if ($msg !== null) {
+            __intl_err($code, $fn . '(): ' . $msg);
+            if (!$quiet) { throw new IntlException($fn . '(): ' . $msg); }
+        }
+    }
+    public function __destruct() { if ($this->__h !== 0) { __intl_free($this->__h); } }
+    public function __clone() {
+        $h = __intl_clone($this->__h);
+        $this->__h = $h;
+        if ($h === 0) { throw new Error('Cannot clone object of class IntlDatePatternGenerator'); }
+    }
+    public static function create(?string $locale = null): ?IntlDatePatternGenerator {
+        self::$__quiet = 'IntlDatePatternGenerator::create';
+        $g = new IntlDatePatternGenerator($locale);
+        return $g->__h === 0 ? null : $g;
+    }
+    public function getBestPattern(string $skeleton): string|false {
+        __intl_err(0, '');
+        if (!mb_check_encoding($skeleton, 'UTF-8')) {
+            __intl_err(U_INVALID_CHAR_FOUND, 'IntlDatePatternGenerator::getBestPattern(): Skeleton is not a valid UTF-8 string');
+            return false;
+        }
+        $r = __intl_misc(4, $this->__h, $skeleton);
+        if ($r === false) { __intl_err(__intl_status(), 'IntlDatePatternGenerator::getBestPattern(): Error retrieving pattern'); }
+        return $r;
+    }
+}
+function locale_add_likely_subtags(string $locale): string|false { return Locale::__likely('locale_add_likely_subtags', $locale, true); }
+function locale_minimize_subtags(string $locale): string|false { return Locale::__likely('locale_minimize_subtags', $locale, false); }

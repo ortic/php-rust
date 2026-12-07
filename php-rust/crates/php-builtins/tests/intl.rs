@@ -1168,3 +1168,62 @@ string(4) "dflt"
 string(16) "InternalIterator"
 "#);
 }
+
+#[test]
+fn list_formatter_pattern_generator_likely_subtags() {
+    let out = run(r#"
+ini_set('intl.default_locale', 'en_US');
+var_dump(Locale::addLikelySubtags('de'), locale_add_likely_subtags('zh_TW'), Locale::minimizeSubtags('de_Latn_DE'), locale_minimize_subtags('en_Latn_US'), Locale::addLikelySubtags(''), Locale::minimizeSubtags('und'));
+try { var_dump(Locale::addLikelySubtags(str_repeat('a', 200))); } catch (Throwable $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; }
+var_dump(intl_get_error_message());
+$l = new IntlListFormatter('en_US'); var_dump($l->format(['a', 'b', 'c']), $l->format([]), $l->format([1, 2.5, true]));
+$o = new IntlListFormatter('de', IntlListFormatter::TYPE_OR, IntlListFormatter::WIDTH_SHORT); var_dump($o->format(['x', 'y', 'z']));
+$u = new IntlListFormatter('en', IntlListFormatter::TYPE_UNITS, IntlListFormatter::WIDTH_NARROW); var_dump($u->format(['3 ft', '7 in']), $l->getErrorCode(), $l->getErrorMessage());
+try { new IntlListFormatter('en', 9); } catch (Throwable $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; }
+try { new IntlListFormatter('en', 0, 9); } catch (Throwable $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; }
+try { $l->format([[1]]); } catch (Throwable $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; }
+try { $l->format([new stdClass]); } catch (Throwable $e) { echo get_class($e), ': ', $e->getMessage(), "\n"; }
+var_dump($l); try { clone $l; } catch (Throwable $e) { echo $e->getMessage(), "\n"; }
+$g = new IntlDatePatternGenerator('de_DE'); var_dump($g->getBestPattern('yMMMd'), $g->getBestPattern('jmm'), IntlDatePatternGenerator::create('en_US')->getBestPattern('yMd'), IntlDatePatternGenerator::create()->getBestPattern('MMMMd'));
+var_dump($g->getBestPattern(''), $g->getBestPattern("\xff"), intl_get_error_message());
+var_dump($g);
+try { clone $g; } catch (Throwable $e) { echo $e->getMessage(), "\n"; } try { new IntlDatePatternGenerator(str_repeat("a", 200)); } catch (Throwable $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; } var_dump(IntlDatePatternGenerator::create(str_repeat("a", 200)), intl_get_error_message()); try { new IntlListFormatter(str_repeat("a", 200)); } catch (Throwable $e) { echo get_class($e), ": ", $e->getMessage(), "\n"; }
+"#);
+    assert_eq!(out, r#"string(10) "de_Latn_DE"
+string(10) "zh_Hant_TW"
+string(2) "de"
+string(2) "en"
+string(10) "en_Latn_US"
+string(2) "en"
+bool(false)
+string(68) "Locale::addLikelySubtags(): invalid locale: U_ILLEGAL_ARGUMENT_ERROR"
+string(11) "a, b, and c"
+string(0) ""
+string(13) "1, 2.5, and 1"
+string(11) "x, y oder z"
+string(9) "3 ft 7 in"
+int(0)
+string(12) "U_ZERO_ERROR"
+ValueError: IntlListFormatter::__construct(): Argument #2 ($type) must be one of IntlListFormatter::TYPE_AND, IntlListFormatter::TYPE_OR, or IntlListFormatter::TYPE_UNITS
+ValueError: IntlListFormatter::__construct(): Argument #3 ($width) must be one of IntlListFormatter::WIDTH_WIDE, IntlListFormatter::WIDTH_SHORT, or IntlListFormatter::WIDTH_NARROW
+
+Warning: Array to string conversion in intl.php on line 11
+Error: Object of class stdClass could not be converted to string
+object(IntlListFormatter)#1 (0) {
+}
+Trying to clone an uncloneable object of class IntlListFormatter
+string(8) "d. MMM y"
+string(5) "HH:mm"
+string(5) "M/d/y"
+string(6) "MMMM d"
+string(0) ""
+bool(false)
+string(102) "IntlDatePatternGenerator::getBestPattern(): Skeleton is not a valid UTF-8 string: U_INVALID_CHAR_FOUND"
+object(IntlDatePatternGenerator)#4 (0) {
+}
+IntlException: IntlDatePatternGenerator::__construct(): Locale string too long, should be no longer than 156 characters
+NULL
+string(125) "IntlDatePatternGenerator::create(): Locale string too long, should be no longer than 156 characters: U_ILLEGAL_ARGUMENT_ERROR"
+ValueError: IntlListFormatter::__construct(): Argument #1 ($locale) must be less than or equal to 156 characters
+"#);
+}

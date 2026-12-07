@@ -15,7 +15,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use php_runtime::Ctx;
-use php_types::icuio::{self, Brk, BrkSpec, Cal, Coll, Res, ResVal, DateFmt, MsgArg, MsgFmt, Spoof, LocPart, NumArg, NumFmt, Trans, UErrorCode};
+use php_types::icuio::{self, Brk, BrkSpec, Cal, Coll, ListFmt, PatGen, Res, ResVal, DateFmt, MsgArg, MsgFmt, Spoof, LocPart, NumArg, NumFmt, Trans, UErrorCode};
 use php_types::{convert, PhpArray, PhpError, PhpStr, Zval};
 
 enum Native {
@@ -27,6 +27,8 @@ enum Native {
     Msg(MsgFmt),
     Cal(Cal),
     Res(Res),
+    List(ListFmt),
+    Dtpg(PatGen),
 }
 
 thread_local! {
@@ -226,6 +228,7 @@ pub fn intl_clone(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
         Some(Native::Spoof(d)) => d.try_clone().map(Native::Spoof),
         Some(Native::Msg(d)) => d.try_clone().map(Native::Msg),
         Some(Native::Cal(d)) => d.try_clone().map(Native::Cal),
+        Some(Native::Dtpg(d)) => d.try_clone().map(Native::Dtpg),
         // Collator is uncloneable in PHP (the prelude never asks).
         _ => Err(icuio::U_ILLEGAL_ARGUMENT_ERROR),
     });
@@ -1223,6 +1226,60 @@ pub fn rb(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
             icuio::res_locales(path.as_deref()).map(|v| list(v.into_iter().map(str_z).collect()))
         }
         _ => with(&mut |r| Ok(Zval::Bool(r.kind() == 2))),
+    };
+    Ok(ok_or_false(r))
+}
+
+// ------------------ IntlListFormatter / IntlDatePatternGenerator ------------------
+
+/// `__intl_misc($op, $h, $a, $b, $c)`: 0 likely subtags($a locale, $b add?)
+/// → string; 1 list formatter open($a locale, $b type, $c width) → handle |
+/// 0; 2 list format($a list of strings); 3 pattern generator open($a
+/// locale) → handle | 0; 4 best pattern($a skeleton). ICU failures: false
+/// with the status in `__intl_status()`.
+pub fn intl_misc(args: &[Zval], ctx: &mut Ctx) -> Result<Zval, PhpError> {
+    let op = arg_long(args, ctx, 0);
+    let h = arg_long(args, ctx, 1);
+    let r: Result<Zval, UErrorCode> = match op {
+        0 => {
+            let l = arg_bytes(args, ctx, 2);
+            let add = args.get(3).is_some_and(convert::is_true_silent);
+            icuio::locale_likely(&l, add).map(str_z)
+        }
+        1 => {
+            let l = arg_bytes(args, ctx, 2);
+            let (t, w) = (arg_long(args, ctx, 3) as i32, arg_long(args, ctx, 4) as i32);
+            return Ok(handle_or_zero(ListFmt::open(&l, t, w).map(Native::List)));
+        }
+        2 => {
+            // The prelude has already converted every item to a string.
+            let items: Result<Vec<Vec<u16>>, UErrorCode> = match args.get(2).map(|v| v.deref_clone()) {
+                Some(Zval::Array(a)) => a
+                    .iter()
+                    .map(|(_, v)| match v.deref_clone() {
+                        Zval::Str(s) => icuio::to_u16(s.as_bytes()),
+                        _ => Err(icuio::U_ILLEGAL_ARGUMENT_ERROR),
+                    })
+                    .collect(),
+                _ => Ok(Vec::new()),
+            };
+            items.and_then(|items| {
+                TABLE.with(|t| match t.borrow().get(&h) {
+                    Some(Native::List(f)) => f.format(&items).map(str_z),
+                    _ => Err(icuio::U_ILLEGAL_ARGUMENT_ERROR),
+                })
+            })
+        }
+        3 => {
+            let l = arg_bytes(args, ctx, 2);
+            return Ok(handle_or_zero(PatGen::open(&l).map(Native::Dtpg)));
+        }
+        _ => u16_arg(args, ctx, 2).and_then(|sk| {
+            TABLE.with(|t| match t.borrow_mut().get_mut(&h) {
+                Some(Native::Dtpg(g)) => g.best(&sk).map(str_z),
+                _ => Err(icuio::U_ILLEGAL_ARGUMENT_ERROR),
+            })
+        }),
     };
     Ok(ok_or_false(r))
 }
