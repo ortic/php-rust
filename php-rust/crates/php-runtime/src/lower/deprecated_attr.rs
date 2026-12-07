@@ -20,7 +20,7 @@ impl<'f> Lowerer<'f> {
         line: Line,
     ) -> Result<Vec<HirAttribute>, LowerError> {
         let attrs = self.lower_attributes(lists, line)?;
-        if let (Some(body), Some(a)) = (body, attrs.iter().find(|a| a.name.eq_ignore_ascii_case(b"Deprecated"))) {
+        if let (Some(body), Some(a)) = (body, attrs.iter().find(|a| a.name.strip_prefix(b"\\").unwrap_or(&a.name).eq_ignore_ascii_case(b"Deprecated"))) {
             let args = vec![
                 Expr { line, kind: ExprKind::Str(name.into()) },
                 Expr { line, kind: ExprKind::Bool(is_method) },
