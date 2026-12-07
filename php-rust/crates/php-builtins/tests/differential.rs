@@ -154,6 +154,9 @@ try { new ReflectionMethod('Zz::m'); } catch (Exception $e) { echo $e->getMessag
 try { new ReflectionMethod('Zz'); } catch (Exception $e) { echo $e->getMessage(), "\n"; } echo (new ReflectionMethod('ArrayObject::count'))->class, "\n";"#,
     // quantified lookarounds (and groups of only lookarounds) compile like PCRE2
     r#"foreach (['/(?!)++|a/', '/(?!b)*a/', '/(?=a)++a/', '/(?:(?!))?a/', '/(?:(?=a)(?!b))+a/', '/x(?<=x){2}a/', '/(?:x(?!))?a/'] as $rx) { var_dump(preg_match_all($rx, "aaxa", $m), $m[0]); }"#,
+    // PCRE keeps the empty match where a non-empty one ended (Rust iterators skip it)
+    r#"echo preg_replace('/a*/', '-', 'baac'), ' ', json_encode(preg_split('/a*/', 'baac')), ' ', preg_replace_callback('/a*/', fn($m) => "[$m[0]]", 'baac'), ' ', preg_replace('/\d*/', '#', 'x12y', 2), "\n";
+preg_match_all('/a*/', 'baac', $m, PREG_OFFSET_CAPTURE); echo json_encode($m), ' ', preg_match_all('/\n|(?:a*+)++/', "\r\naab"), ' ', preg_match_all('/^a*/m', "aa\nb"), "\n";"#,
 ];
 
 fn oracle_path() -> Option<String> {

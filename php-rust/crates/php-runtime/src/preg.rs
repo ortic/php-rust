@@ -11,7 +11,7 @@
 
 use regex::RegexBuilder;
 mod clamp;
-mod offset; mod no_capture; mod quant_assert;
+mod offset; mod no_capture; mod quant_assert; mod empty_after;
 mod syntax;
 pub use offset::{latin1_view_offset, start_offset};
 use syntax::{opens_capture, parse_call, x_class_literals};
@@ -520,7 +520,7 @@ impl Engine {
     /// does not advance its cursor past a position whose match attempt errored,
     /// so it yields the same `Err` forever — a `filter_map(Result::ok)` would
     /// loop without end (step 36-3, bug41638).
-    pub fn captures_iter(&self, text: &str) -> Vec<Caps> {
+    fn captures_iter_raw(&self, text: &str) -> Vec<Caps> {
         match self {
             Engine::Regex(r) => r.captures_iter(text).map(|c| caps_from_regex(&c)).collect(),
             Engine::Fancy(r) => {
@@ -568,6 +568,9 @@ impl Engine {
     /// error on a pathological pattern leaves the text unchanged (D-36.3 — no
     /// match means no replacement) instead of crashing (step 36-3).
     pub fn replace_all(&self, text: &str, repl: &str) -> String {
+        if !matches!(self, Engine::Anchored(_) | Engine::Remap { .. }) && self.can_match_empty() {
+            return self.replace_walk(text, 0, repl);
+        }
         match self {
             Engine::Regex(r) => r.replace_all(text, repl).into_owned(),
             Engine::Fancy(r) => r
@@ -603,6 +606,9 @@ impl Engine {
     pub fn replacen(&self, text: &str, limit: usize, repl: &str) -> String {
         if limit == 0 {
             return self.replace_all(text, repl);
+        }
+        if !matches!(self, Engine::Anchored(_) | Engine::Remap { .. }) && self.can_match_empty() {
+            return self.replace_walk(text, limit, repl);
         }
         match self {
             Engine::Regex(r) => r.replacen(text, limit, repl).into_owned(),
